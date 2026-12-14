@@ -205,11 +205,11 @@
           </div>
           <button class="btn ghost" id="logoutBtn">登出</button>
         </div>
-        <h3>目前填寫年度與期數</h3>
+        <h3>目前填寫期數</h3>
         <div class="grid">
-          <div><label class="f" for="setYear">學年度</label><input type="number" id="setYear" min="1"></div>
-          <div><label class="f" for="setTerm">期數（第幾期）</label><input type="number" id="setTerm" min="1"></div>
+          <div><label class="f" for="setPeriodCode">期數代碼（四位數）</label><input type="text" id="setPeriodCode" inputmode="numeric" maxlength="4" placeholder="1151"></div>
         </div>
+        <p class="hint">前三碼為學年度、末碼為期數，例如 1151（115 學年度第 1 期）、1152（115 學年度第 2 期）、1161、1162 依此類推。</p>
         <h3>年級、班級數與填報科目</h3>
         <p class="hint">勾選要開放登記的年級，設定各年級班級數，並勾選各年級需填報的科目。</p>
         <div class="check-grid" id="gradeConfigForm"></div>
@@ -220,10 +220,9 @@
       <div class="card">
         <span class="sticker">VIEW PERIOD</span>
         <h2>查看期數</h2>
-        <p class="hint">選擇要查看的學年度與期數，下面的級距統計、得獎名單與 CSV 匯出都會用這個期數查詢，方便回顧每一期的表單內容。這只是後台查看用，不會改變目前填寫期數（<span id="currentPeriodText">讀取中…</span>），前台老師填寫的期數不受影響。</p>
+        <p class="hint">輸入要查看的期數代碼（四位數，如 1151），下面的級距統計、得獎名單與 CSV 匯出都會用這個期數查詢，方便回顧每一期的表單內容。這只是後台查看用，不會改變目前填寫期數（<span id="currentPeriodText">讀取中…</span>），前台老師填寫的期數不受影響。</p>
         <div class="grid">
-          <div><label class="f" for="viewYear">查看學年度</label><input type="number" id="viewYear" min="1"></div>
-          <div><label class="f" for="viewTerm">查看期數（第幾期）</label><input type="number" id="viewTerm" min="1"></div>
+          <div><label class="f" for="viewPeriodCode">查看期數代碼（四位數）</label><input type="text" id="viewPeriodCode" inputmode="numeric" maxlength="4" placeholder="1151"></div>
         </div>
         <div class="btn-row"><button class="btn" id="applyViewBtn">切換查看</button></div>
         <div class="msg" id="viewMsg"></div>
@@ -344,24 +343,32 @@ async function loadSettings(){
   if (!settings.period || !settings.period.year) settings.period = {year:114, term:1};
   renderAll();
 }
+function periodCode(p){
+  return String(p.year) + String(p.term);
+}
+function parsePeriodCode(value){
+  const code = String(value == null ? "" : value).trim();
+  if (!/^\d{4}$/.test(code)) return null;
+  const year = parseInt(code.slice(0, 3), 10);
+  const term = parseInt(code.slice(3), 10);
+  if (!year || !term) return null;
+  return {year: year, term: term};
+}
 function periodText(){
-  return settings.period.year + " 學年度 第 " + settings.period.term + " 期";
+  return periodCode(settings.period);
 }
 let viewPeriodTouched = false;
 function getViewPeriod(){
-  const y = parseInt($("viewYear").value, 10);
-  const t = parseInt($("viewTerm").value, 10);
-  if (y > 0 && t > 0) return {year: y, term: t};
+  const parsed = parsePeriodCode($("viewPeriodCode").value);
+  if (parsed) return parsed;
   return {year: settings.period.year, term: settings.period.term};
 }
 function viewPeriodText(){
-  const v = getViewPeriod();
-  return v.year + " 學年度 第 " + v.term + " 期";
+  return periodCode(getViewPeriod());
 }
 function syncViewPeriodInputs(){
   if (viewPeriodTouched) return;
-  $("viewYear").value = settings.period.year;
-  $("viewTerm").value = settings.period.term;
+  $("viewPeriodCode").value = periodCode(settings.period);
   updateViewPeriodLabel();
 }
 function updateViewPeriodLabel(){
@@ -370,10 +377,8 @@ function updateViewPeriodLabel(){
   $("currentPeriodText").textContent = periodText();
 }
 function applyViewPeriod(){
-  const y = parseInt($("viewYear").value, 10);
-  const t = parseInt($("viewTerm").value, 10);
-  if (!y || !t || y < 1 || t < 1) {
-    showMsg("viewMsg", "請填寫要查看的學年度與期數。", false);
+  if (!parsePeriodCode($("viewPeriodCode").value)) {
+    showMsg("viewMsg", "請輸入四位數期數代碼，例如 1151（115 學年度第 1 期）。", false);
     return;
   }
   viewPeriodTouched = true;
@@ -443,8 +448,7 @@ async function upsertSetting(key, value){
 
 /* ---------- 後台設定表單 ---------- */
 function renderAdminForms(){
-  $("setYear").value = settings.period.year;
-  $("setTerm").value = settings.period.term;
+  $("setPeriodCode").value = periodCode(settings.period);
   syncViewPeriodInputs();
   const gc = settings.grade_config;
   $("gradeConfigForm").innerHTML = [1,2,3,4,5,6].map(g => {
@@ -475,9 +479,10 @@ function refreshStatSubjects(){
 }
 async function saveSettings(){
   hideMsg("settingsMsg");
-  const year = parseInt($("setYear").value, 10);
-  const term = parseInt($("setTerm").value, 10);
-  if (!year || !term) { showMsg("settingsMsg", "請填寫學年度與期數。", false); return; }
+  const parsedPeriod = parsePeriodCode($("setPeriodCode").value);
+  if (!parsedPeriod) { showMsg("settingsMsg", "請輸入四位數期數代碼，例如 1151（115 學年度第 1 期）。", false); return; }
+  const year = parsedPeriod.year;
+  const term = parsedPeriod.term;
   const grades = Array.from(document.querySelectorAll(".gc-grade:checked")).map(el => parseInt(el.value, 10));
   if (!grades.length) { showMsg("settingsMsg", "至少要勾選一個年級喔。", false); return; }
   const classCounts = {}, subjects = {};
@@ -601,15 +606,15 @@ async function exportScores(){
     const rows = await api(
       "/rest/v1/submissions?select=*&" + periodQuery() +
       "&order=grade.asc,class_name.asc,subject.asc,created_at.asc", {}, true);
-    const out = [["年度","期數","年級","班級","科目"].concat(RANGES).concat(["總人數","迷思","補救","登記時間"])];
+    const out = [["期數","年級","班級","科目"].concat(RANGES).concat(["總人數","迷思","補救","登記時間"])];
     (rows || []).forEach(row => {
       const counts = RANGES.map(r => parseInt((row.ranges || {})[r], 10) || 0);
-      out.push([row.year, row.term, gradeLabel(row.grade), row.class_name, row.subject]
+      out.push([periodCode(row), gradeLabel(row.grade), row.class_name, row.subject]
         .concat(counts)
         .concat([counts.reduce((a,b) => a+b, 0), row.misconception || "", row.remedy || "",
                  row.created_at ? new Date(row.created_at).toLocaleString("zh-TW") : ""]));
     });
-    downloadCsv("成績統計_" + getViewPeriod().year + "學年度第" + getViewPeriod().term + "期.csv", out);
+    downloadCsv("成績統計_" + viewPeriodText() + ".csv", out);
     showMsg("statMsg", (rows && rows.length) ? ("已匯出 " + viewPeriodText() + " 成績資料，共 " + rows.length + " 筆。") : (viewPeriodText() + " 尚無成績資料，已匯出只有標題的 CSV。"), true);
   } catch(e) {
     showMsg("statMsg", "匯出失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
@@ -646,10 +651,10 @@ async function exportAwards(){
   hideMsg("awardListMsg");
   try {
     const rows = await fetchAwards() || [];
-    const out = [["年度","期數","年級","班級","獎項","得獎學生","登記時間"]];
-    rows.forEach(r => out.push([r.year, r.term, gradeLabel(r.grade), r.class_name, r.award_item,
+    const out = [["期數","年級","班級","獎項","得獎學生","登記時間"]];
+    rows.forEach(r => out.push([periodCode(r), gradeLabel(r.grade), r.class_name, r.award_item,
       r.student_name, r.created_at ? new Date(r.created_at).toLocaleString("zh-TW") : ""]));
-    downloadCsv("得獎名單_" + getViewPeriod().year + "學年度第" + getViewPeriod().term + "期.csv", out);
+    downloadCsv("得獎名單_" + viewPeriodText() + ".csv", out);
     showMsg("awardListMsg", rows.length ? ("已匯出 " + viewPeriodText() + " 得獎資料，共 " + rows.length + " 位。") : (viewPeriodText() + " 尚無得獎資料，已匯出只有標題的 CSV。"), true);
   } catch(e) {
     showMsg("awardListMsg", "匯出失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
@@ -671,9 +676,8 @@ $("saveSettingsBtn").addEventListener("click", saveSettings);
 $("saveAwardItemsBtn").addEventListener("click", saveAwardItems);
 $("statGrade").addEventListener("change", refreshStatSubjects);
 $("applyViewBtn").addEventListener("click", applyViewPeriod);
-$("viewYear").addEventListener("input", () => { viewPeriodTouched = true; });
-$("viewTerm").addEventListener("input", () => { viewPeriodTouched = true; });
-$("viewTerm").addEventListener("keydown", e => { if (e.key === "Enter") applyViewPeriod(); });
+$("viewPeriodCode").addEventListener("input", () => { viewPeriodTouched = true; });
+$("viewPeriodCode").addEventListener("keydown", e => { if (e.key === "Enter") applyViewPeriod(); });
 $("statBtn").addEventListener("click", loadStats);
 $("exportScoreBtn").addEventListener("click", exportScores);
 $("loadAwardsBtn").addEventListener("click", loadAwardList);

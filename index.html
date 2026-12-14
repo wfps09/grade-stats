@@ -316,8 +316,11 @@ async function loadSettings(){
   if (!settings.period || !settings.period.year) settings.period = {year:114, term:1};
   renderAll();
 }
+function periodCode(p){
+  return String(p.year) + String(p.term);
+}
 function periodText(){
-  return settings.period.year + " 學年度 第 " + settings.period.term + " 期";
+  return periodCode(settings.period);
 }
 function classOptions(grade){
   const count = parseInt((settings.grade_config.class_counts || {})[String(grade)], 10) || 4;
