@@ -207,9 +207,9 @@
         </div>
         <h3>目前填寫期數</h3>
         <div class="grid">
-          <div><label class="f" for="setPeriodCode">期數代碼（四位數）</label><input type="text" id="setPeriodCode" inputmode="numeric" maxlength="4" placeholder="1151"></div>
+          <div><label class="f" for="setPeriodCode">期數（學年度＋學期－段考別）</label><select id="setPeriodCode"></select></div>
         </div>
-        <p class="hint">前三碼為學年度、末碼為期數，例如 1151（115 學年度第 1 期）、1152（115 學年度第 2 期）、1161、1162 依此類推。</p>
+        <p class="hint">格式為「學年度＋學期－段考別」，例如 1151-1（115 學年度第 1 學期第 1 次段考）、1151-2、1152-1、1152-2、1152-畢業，之後 1161-1、1161-2 依此類推。請直接從下拉選單選擇。</p>
         <h3>年級、班級數與填報科目</h3>
         <p class="hint">勾選要開放登記的年級，設定各年級班級數，並勾選各年級需填報的科目。</p>
         <div class="check-grid" id="gradeConfigForm"></div>
@@ -220,9 +220,9 @@
       <div class="card">
         <span class="sticker">VIEW PERIOD</span>
         <h2>查看期數</h2>
-        <p class="hint">輸入要查看的期數代碼（四位數，如 1151），下面的級距統計、得獎名單與 CSV 匯出都會用這個期數查詢，方便回顧每一期的表單內容。這只是後台查看用，不會改變目前填寫期數（<span id="currentPeriodText">讀取中…</span>），前台老師填寫的期數不受影響。</p>
+        <p class="hint">從下拉選單選擇要查看的期數（如 1151-1、1152-畢業），下面的級距統計、得獎名單與 CSV 匯出都會用這個期數查詢，方便回顧每一期的表單內容。這只是後台查看用，不會改變目前填寫期數（<span id="currentPeriodText">讀取中…</span>），前台老師填寫的期數不受影響。</p>
         <div class="grid">
-          <div><label class="f" for="viewPeriodCode">查看期數代碼（四位數）</label><input type="text" id="viewPeriodCode" inputmode="numeric" maxlength="4" placeholder="1151"></div>
+          <div><label class="f" for="viewPeriodCode">查看期數</label><select id="viewPeriodCode"></select></div>
         </div>
         <div class="btn-row"><button class="btn" id="applyViewBtn">切換查看</button></div>
         <div class="msg" id="viewMsg"></div>
@@ -343,32 +343,73 @@ async function loadSettings(){
   if (!settings.period || !settings.period.year) settings.period = {year:114, term:1};
   renderAll();
 }
+
+/* ---------- 期數編碼（六碼選項制） ----------
+   顯示格式：學年度(3碼)+學期(1/2)-段考別(1/2/畢業)，如 1151-1、1152-畢業。
+   資料庫 term 編碼 = 學期*10+段考別（段考1=1、段考2=2、畢業=9），
+   如 1151-1→{year:115,term:11}、1152-畢業→{year:115,term:29}。
+   舊格式 term=1/2 顯示為該學年度「1-1」「2-1」。 */
+function normalizePeriod(p){
+  let term = parseInt(p && p.term, 10) || 11;
+  if (term === 1) term = 11;
+  else if (term === 2) term = 21;
+  return {year: parseInt(p && p.year, 10) || 114, term: term};
+}
 function periodCode(p){
-  return String(p.year) + String(p.term);
+  const n = normalizePeriod(p);
+  const semester = Math.floor(n.term / 10);
+  const exam = n.term % 10;
+  const examLabel = exam === 9 ? "畢業" : String(exam);
+  return String(n.year) + String(semester) + "-" + examLabel;
 }
 function parsePeriodCode(value){
   const code = String(value == null ? "" : value).trim();
-  if (!/^\d{4}$/.test(code)) return null;
-  const year = parseInt(code.slice(0, 3), 10);
-  const term = parseInt(code.slice(3), 10);
-  if (!year || !term) return null;
-  return {year: year, term: term};
+  const m = code.match(/^(\d{3})([12])-(1|2|畢業)$/);
+  if (!m) return null;
+  const semester = parseInt(m[2], 10);
+  if (m[3] === "畢業" && semester !== 2) return null;
+  const exam = m[3] === "畢業" ? 9 : parseInt(m[3], 10);
+  return {year: parseInt(m[1], 10), term: semester * 10 + exam};
+}
+
+function periodOptions(){
+  const list = [];
+  for (let y = 113; y <= 122; y++) {
+    [11, 12, 21, 22, 29].forEach(t => list.push({year: y, term: t}));
+  }
+  return list;
+}
+function periodValue(p){
+  const n = normalizePeriod(p);
+  return n.year + ":" + n.term;
+}
+function parsePeriodValue(value){
+  const m = String(value == null ? "" : value).trim().match(/^(\d{3}):(11|12|21|22|29)$/);
+  if (!m) return null;
+  return {year: parseInt(m[1], 10), term: parseInt(m[2], 10)};
+}
+function fillPeriodSelect(el, selected){
+  if (!el.options.length) {
+    el.innerHTML = periodOptions().map(p =>
+      '<option value="' + periodValue(p) + '">' + esc(periodCode(p)) + "</option>"
+    ).join("");
+  }
+  if (selected) el.value = periodValue(selected);
 }
 function periodText(){
   return periodCode(settings.period);
 }
 let viewPeriodTouched = false;
 function getViewPeriod(){
-  const parsed = parsePeriodCode($("viewPeriodCode").value);
+  const parsed = parsePeriodValue($("viewPeriodCode").value);
   if (parsed) return parsed;
-  return {year: settings.period.year, term: settings.period.term};
+  return normalizePeriod(settings.period);
 }
 function viewPeriodText(){
   return periodCode(getViewPeriod());
 }
 function syncViewPeriodInputs(){
-  if (viewPeriodTouched) return;
-  $("viewPeriodCode").value = periodCode(settings.period);
+  fillPeriodSelect($("viewPeriodCode"), viewPeriodTouched ? null : settings.period);
   updateViewPeriodLabel();
 }
 function updateViewPeriodLabel(){
@@ -377,8 +418,8 @@ function updateViewPeriodLabel(){
   $("currentPeriodText").textContent = periodText();
 }
 function applyViewPeriod(){
-  if (!parsePeriodCode($("viewPeriodCode").value)) {
-    showMsg("viewMsg", "請輸入四位數期數代碼，例如 1151（115 學年度第 1 期）。", false);
+  if (!parsePeriodValue($("viewPeriodCode").value)) {
+    showMsg("viewMsg", "請從下拉選單選擇查看期數，例如 1151-1。", false);
     return;
   }
   viewPeriodTouched = true;
@@ -448,7 +489,7 @@ async function upsertSetting(key, value){
 
 /* ---------- 後台設定表單 ---------- */
 function renderAdminForms(){
-  $("setPeriodCode").value = periodCode(settings.period);
+  fillPeriodSelect($("setPeriodCode"), settings.period);
   syncViewPeriodInputs();
   const gc = settings.grade_config;
   $("gradeConfigForm").innerHTML = [1,2,3,4,5,6].map(g => {
@@ -479,8 +520,8 @@ function refreshStatSubjects(){
 }
 async function saveSettings(){
   hideMsg("settingsMsg");
-  const parsedPeriod = parsePeriodCode($("setPeriodCode").value);
-  if (!parsedPeriod) { showMsg("settingsMsg", "請輸入四位數期數代碼，例如 1151（115 學年度第 1 期）。", false); return; }
+  const parsedPeriod = parsePeriodValue($("setPeriodCode").value);
+  if (!parsedPeriod) { showMsg("settingsMsg", "請從下拉選單選擇目前填寫期數，例如 1151-1。", false); return; }
   const year = parsedPeriod.year;
   const term = parsedPeriod.term;
   const grades = Array.from(document.querySelectorAll(".gc-grade:checked")).map(el => parseInt(el.value, 10));
@@ -532,6 +573,11 @@ async function saveAwardItems(){
 /* ---------- 統計與匯出 ---------- */
 function periodQuery(){
   const v = getViewPeriod();
+  // 舊格式資料 term=1 對應 1-1、term=2 對應 2-1，查詢時一併涵蓋
+  const legacy = v.term === 11 ? 1 : (v.term === 21 ? 2 : null);
+  if (legacy !== null) {
+    return "year=eq." + v.year + "&or=(term.eq." + v.term + ",term.eq." + legacy + ")";
+  }
   return "year=eq." + v.year + "&term=eq." + v.term;
 }
 async function loadStats(){
@@ -676,8 +722,7 @@ $("saveSettingsBtn").addEventListener("click", saveSettings);
 $("saveAwardItemsBtn").addEventListener("click", saveAwardItems);
 $("statGrade").addEventListener("change", refreshStatSubjects);
 $("applyViewBtn").addEventListener("click", applyViewPeriod);
-$("viewPeriodCode").addEventListener("input", () => { viewPeriodTouched = true; });
-$("viewPeriodCode").addEventListener("keydown", e => { if (e.key === "Enter") applyViewPeriod(); });
+$("viewPeriodCode").addEventListener("change", () => { viewPeriodTouched = true; });
 $("statBtn").addEventListener("click", loadStats);
 $("exportScoreBtn").addEventListener("click", exportScores);
 $("loadAwardsBtn").addEventListener("click", loadAwardList);

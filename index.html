@@ -316,8 +316,33 @@ async function loadSettings(){
   if (!settings.period || !settings.period.year) settings.period = {year:114, term:1};
   renderAll();
 }
+
+/* ---------- 期數編碼（六碼選項制） ----------
+   顯示格式：學年度(3碼)+學期(1/2)-段考別(1/2/畢業)，如 1151-1、1152-畢業。
+   資料庫 term 編碼 = 學期*10+段考別（段考1=1、段考2=2、畢業=9），
+   如 1151-1→{year:115,term:11}、1152-畢業→{year:115,term:29}。
+   舊格式 term=1/2 顯示為該學年度「1-1」「2-1」。 */
+function normalizePeriod(p){
+  let term = parseInt(p && p.term, 10) || 11;
+  if (term === 1) term = 11;
+  else if (term === 2) term = 21;
+  return {year: parseInt(p && p.year, 10) || 114, term: term};
+}
 function periodCode(p){
-  return String(p.year) + String(p.term);
+  const n = normalizePeriod(p);
+  const semester = Math.floor(n.term / 10);
+  const exam = n.term % 10;
+  const examLabel = exam === 9 ? "畢業" : String(exam);
+  return String(n.year) + String(semester) + "-" + examLabel;
+}
+function parsePeriodCode(value){
+  const code = String(value == null ? "" : value).trim();
+  const m = code.match(/^(\d{3})([12])-(1|2|畢業)$/);
+  if (!m) return null;
+  const semester = parseInt(m[2], 10);
+  if (m[3] === "畢業" && semester !== 2) return null;
+  const exam = m[3] === "畢業" ? 9 : parseInt(m[3], 10);
+  return {year: parseInt(m[1], 10), term: semester * 10 + exam};
 }
 function periodText(){
   return periodCode(settings.period);
@@ -374,8 +399,8 @@ async function submitScore(){
   });
   if (total <= 0) { showMsg("sMsg", "還沒有填入任何級距人數喔，請先填寫再送出。", false); return; }
   const payload = {
-    year: settings.period.year,
-    term: settings.period.term,
+    year: normalizePeriod(settings.period).year,
+    term: normalizePeriod(settings.period).term,
     grade: parseInt($("sGrade").value, 10),
     class_name: $("sClass").value,
     subject: $("sSubject").value,
@@ -455,8 +480,8 @@ async function submitAwards(){
     block.querySelectorAll("input").forEach(inp => {
       const name = inp.value.trim();
       if (name) rows.push({
-        year: settings.period.year,
-        term: settings.period.term,
+        year: normalizePeriod(settings.period).year,
+        term: normalizePeriod(settings.period).term,
         grade: parseInt($("aGrade").value, 10),
         class_name: $("aClass").value,
         award_item: item,
