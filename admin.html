@@ -218,9 +218,22 @@
       </div>
 
       <div class="card">
+        <span class="sticker">VIEW PERIOD</span>
+        <h2>查看期數</h2>
+        <p class="hint">選擇要查看的學年度與期數，下面的級距統計、得獎名單與 CSV 匯出都會用這個期數查詢，方便回顧每一期的表單內容。這只是後台查看用，不會改變目前填寫期數（<span id="currentPeriodText">讀取中…</span>），前台老師填寫的期數不受影響。</p>
+        <div class="grid">
+          <div><label class="f" for="viewYear">查看學年度</label><input type="number" id="viewYear" min="1"></div>
+          <div><label class="f" for="viewTerm">查看期數（第幾期）</label><input type="number" id="viewTerm" min="1"></div>
+        </div>
+        <div class="btn-row"><button class="btn" id="applyViewBtn">切換查看</button></div>
+        <div class="msg" id="viewMsg"></div>
+        <p class="hint" id="viewPeriodLabel" style="margin-top:10px"></p>
+      </div>
+
+      <div class="card">
         <span class="sticker mint">STATISTICS</span>
         <h2>級距統計檢視</h2>
-        <p class="hint">選擇年級與科目，查看本期各班彙總的級距人數圖表，以及迷思與補救內容。</p>
+        <p class="hint">選擇年級與科目，查看上方「查看期數」各班彙總的級距人數圖表，以及迷思與補救內容。匯出整期成績 CSV 也會用查看期數。</p>
         <div class="grid">
           <div><label class="f" for="statGrade">年級</label><select id="statGrade"></select></div>
           <div><label class="f" for="statSubject">科目</label><select id="statSubject"></select></div>
@@ -236,12 +249,13 @@
       <div class="card yellow">
         <span class="sticker yellow">AWARD SETTINGS</span>
         <h2>得獎項目與名單</h2>
-        <h3>本期各年級得獎項目</h3>
+        <h3>目前填寫期各年級得獎項目</h3>
         <p class="hint">每個年級一個欄位，一行填一個獎項名稱。</p>
         <div class="grid" id="awardItemsForm"></div>
         <div class="btn-row"><button class="btn" id="saveAwardItemsBtn">儲存得獎項目</button></div>
         <div class="msg" id="awardItemsMsg"></div>
         <h3>所有年級班級得獎者</h3>
+        <p class="hint">名單與匯出會用上方「查看期數」查詢。</p>
         <div class="btn-row" style="margin-top:0">
           <button class="btn mint" id="loadAwardsBtn">載入得獎名單</button>
           <button class="btn yellow" id="exportAwardBtn">匯出得獎資料 CSV</button>
@@ -333,6 +347,41 @@ async function loadSettings(){
 function periodText(){
   return settings.period.year + " 學年度 第 " + settings.period.term + " 期";
 }
+let viewPeriodTouched = false;
+function getViewPeriod(){
+  const y = parseInt($("viewYear").value, 10);
+  const t = parseInt($("viewTerm").value, 10);
+  if (y > 0 && t > 0) return {year: y, term: t};
+  return {year: settings.period.year, term: settings.period.term};
+}
+function viewPeriodText(){
+  const v = getViewPeriod();
+  return v.year + " 學年度 第 " + v.term + " 期";
+}
+function syncViewPeriodInputs(){
+  if (viewPeriodTouched) return;
+  $("viewYear").value = settings.period.year;
+  $("viewTerm").value = settings.period.term;
+  updateViewPeriodLabel();
+}
+function updateViewPeriodLabel(){
+  $("viewPeriodLabel").textContent = "目前查看：" + viewPeriodText() +
+    "（統計、得獎名單與 CSV 匯出都用這個期數）";
+  $("currentPeriodText").textContent = periodText();
+}
+function applyViewPeriod(){
+  const y = parseInt($("viewYear").value, 10);
+  const t = parseInt($("viewTerm").value, 10);
+  if (!y || !t || y < 1 || t < 1) {
+    showMsg("viewMsg", "請填寫要查看的學年度與期數。", false);
+    return;
+  }
+  viewPeriodTouched = true;
+  updateViewPeriodLabel();
+  showMsg("viewMsg", "已切換查看 " + viewPeriodText() + "，正在載入統計與得獎名單…", true);
+  loadStats();
+  loadAwardList();
+}
 function classOptions(grade){
   const count = parseInt((settings.grade_config.class_counts || {})[String(grade)], 10) || 4;
   const list = [];
@@ -396,6 +445,7 @@ async function upsertSetting(key, value){
 function renderAdminForms(){
   $("setYear").value = settings.period.year;
   $("setTerm").value = settings.period.term;
+  syncViewPeriodInputs();
   const gc = settings.grade_config;
   $("gradeConfigForm").innerHTML = [1,2,3,4,5,6].map(g => {
     const enabled = gc.grades.map(Number).includes(g);
@@ -476,7 +526,8 @@ async function saveAwardItems(){
 
 /* ---------- 統計與匯出 ---------- */
 function periodQuery(){
-  return "year=eq." + settings.period.year + "&term=eq." + settings.period.term;
+  const v = getViewPeriod();
+  return "year=eq." + v.year + "&term=eq." + v.term;
 }
 async function loadStats(){
   hideMsg("statMsg");
@@ -499,7 +550,7 @@ async function loadStats(){
 function renderStats(rows, grade, subject){
   const box = $("statResult");
   if (!rows.length) {
-    box.innerHTML = '<p class="hint" style="margin-top:16px">本期 ' + esc(gradeLabel(grade)) + "・" + esc(subject) + " 還沒有登記資料。</p>";
+    box.innerHTML = '<p class="hint" style="margin-top:16px">' + esc(viewPeriodText()) + "・" + esc(gradeLabel(grade)) + "・" + esc(subject) + " 尚無登記資料。</p>";
     return;
   }
   const totals = {};
@@ -509,7 +560,7 @@ function renderStats(rows, grade, subject){
   });
   const grand = RANGES.reduce((s, r) => s + totals[r], 0);
   const max = Math.max.apply(null, RANGES.map(r => totals[r]).concat([1]));
-  let html = "<h3>" + esc(periodText()) + "・" + esc(gradeLabel(grade)) + "・" + esc(subject) +
+  let html = "<h3>" + esc(viewPeriodText()) + "・" + esc(gradeLabel(grade)) + "・" + esc(subject) +
     "（共 " + rows.length + " 筆登記、" + grand + " 人）</h3>";
   html += '<div class="chart">' + RANGES.map(r =>
     '<div class="bar-row"><span class="blabel">' + r + '</span>' +
@@ -558,8 +609,8 @@ async function exportScores(){
         .concat([counts.reduce((a,b) => a+b, 0), row.misconception || "", row.remedy || "",
                  row.created_at ? new Date(row.created_at).toLocaleString("zh-TW") : ""]));
     });
-    downloadCsv("成績統計_" + settings.period.year + "學年度第" + settings.period.term + "期.csv", out);
-    showMsg("statMsg", "已匯出整期成績資料，共 " + (rows ? rows.length : 0) + " 筆。", true);
+    downloadCsv("成績統計_" + getViewPeriod().year + "學年度第" + getViewPeriod().term + "期.csv", out);
+    showMsg("statMsg", (rows && rows.length) ? ("已匯出 " + viewPeriodText() + " 成績資料，共 " + rows.length + " 筆。") : (viewPeriodText() + " 尚無成績資料，已匯出只有標題的 CSV。"), true);
   } catch(e) {
     showMsg("statMsg", "匯出失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
   }
@@ -576,7 +627,7 @@ async function loadAwardList(){
   try {
     const rows = await fetchAwards() || [];
     if (!rows.length) {
-      $("awardList").innerHTML = '<p class="hint">本期還沒有得獎名單資料。</p>';
+      $("awardList").innerHTML = '<p class="hint">' + esc(viewPeriodText()) + ' 尚無得獎名單資料。</p>';
     } else {
       $("awardList").innerHTML = '<div class="table-scroll"><table>' +
         "<tr><th>年級</th><th>班級</th><th>獎項</th><th>得獎學生</th></tr>" +
@@ -584,7 +635,7 @@ async function loadAwardList(){
           " 班</td><td>" + esc(r.award_item) + "</td><td>" + esc(r.student_name) + "</td></tr>").join("") +
         "</table></div>";
     }
-    showMsg("awardListMsg", "已載入本期得獎名單，共 " + rows.length + " 位。", true);
+    showMsg("awardListMsg", "已載入 " + viewPeriodText() + " 得獎名單，共 " + rows.length + " 位。", true);
   } catch(e) {
     showMsg("awardListMsg", "讀取失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
   } finally {
@@ -598,8 +649,8 @@ async function exportAwards(){
     const out = [["年度","期數","年級","班級","獎項","得獎學生","登記時間"]];
     rows.forEach(r => out.push([r.year, r.term, gradeLabel(r.grade), r.class_name, r.award_item,
       r.student_name, r.created_at ? new Date(r.created_at).toLocaleString("zh-TW") : ""]));
-    downloadCsv("得獎名單_" + settings.period.year + "學年度第" + settings.period.term + "期.csv", out);
-    showMsg("awardListMsg", "已匯出完整得獎資料，共 " + rows.length + " 位。", true);
+    downloadCsv("得獎名單_" + getViewPeriod().year + "學年度第" + getViewPeriod().term + "期.csv", out);
+    showMsg("awardListMsg", rows.length ? ("已匯出 " + viewPeriodText() + " 得獎資料，共 " + rows.length + " 位。") : (viewPeriodText() + " 尚無得獎資料，已匯出只有標題的 CSV。"), true);
   } catch(e) {
     showMsg("awardListMsg", "匯出失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
   }
@@ -608,7 +659,9 @@ async function exportAwards(){
 
 /* ---------- 初始化 ---------- */
 function renderAll(){
-  $("periodBadge").textContent = "★ " + periodText() + " ★";
+  $("periodBadge").textContent = "★ 目前填寫：" + periodText() + " ★";
+  syncViewPeriodInputs();
+  updateViewPeriodLabel();
   if (adminToken && !$("adminPanel").classList.contains("hidden")) renderAdminForms();
 }
 $("loginBtn").addEventListener("click", login);
@@ -617,6 +670,10 @@ $("logoutBtn").addEventListener("click", logout);
 $("saveSettingsBtn").addEventListener("click", saveSettings);
 $("saveAwardItemsBtn").addEventListener("click", saveAwardItems);
 $("statGrade").addEventListener("change", refreshStatSubjects);
+$("applyViewBtn").addEventListener("click", applyViewPeriod);
+$("viewYear").addEventListener("input", () => { viewPeriodTouched = true; });
+$("viewTerm").addEventListener("input", () => { viewPeriodTouched = true; });
+$("viewTerm").addEventListener("keydown", e => { if (e.key === "Enter") applyViewPeriod(); });
 $("statBtn").addEventListener("click", loadStats);
 $("exportScoreBtn").addEventListener("click", exportScores);
 $("loadAwardsBtn").addEventListener("click", loadAwardList);
