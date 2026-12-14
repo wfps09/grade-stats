@@ -1,0 +1,517 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>班級成績統計登記</title>
+<style>
+  :root{
+    --cream:#fff8ec; --paper:#fffdf7; --pink:#ff8fab; --pink-soft:#ffe3ec;
+    --mint:#7fd8be; --mint-soft:#dcf5ec; --yellow:#ffd66e; --yellow-soft:#fff3cf;
+    --ink:#4a3f35; --muted:#8a7a6a; --line:#e8d9c4;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; color:var(--ink); font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;
+    background:
+      radial-gradient(circle at 12% 8%, rgba(255,214,110,.35) 0 90px, transparent 91px),
+      radial-gradient(circle at 88% 22%, rgba(127,216,190,.28) 0 110px, transparent 111px),
+      radial-gradient(circle at 78% 88%, rgba(255,143,171,.22) 0 100px, transparent 101px),
+      var(--cream);
+    min-height:100vh;
+  }
+  .wrap{max-width:980px;margin:0 auto;padding:20px 16px 64px}
+  /* 刊頭 */
+  .masthead{
+    background:var(--paper); border:3px solid var(--ink); border-radius:26px;
+    padding:26px 28px 20px; position:relative; overflow:hidden;
+    box-shadow:8px 8px 0 rgba(255,143,171,.45);
+  }
+  .masthead::before{
+    content:""; position:absolute; inset:8px; border:2px dashed var(--pink);
+    border-radius:20px; pointer-events:none;
+  }
+  .masthead .issue{
+    display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap;
+    font-size:13px; letter-spacing:.18em; color:var(--muted); font-weight:700;
+  }
+  .masthead h1{
+    margin:8px 0 4px; text-align:center; line-height:1.15;
+    font-family:"Noto Serif TC","Songti TC",serif; font-weight:900;
+    font-size:clamp(34px,7vw,58px); letter-spacing:.06em;
+  }
+  .masthead h1 .hl{
+    background:linear-gradient(transparent 58%, var(--yellow) 58%);
+    padding:0 .08em;
+  }
+  .masthead .sub{text-align:center;color:var(--muted);font-size:15px;margin:6px 0 2px}
+  .period-badge{
+    display:block; width:fit-content; margin:14px auto 4px; transform:rotate(-2deg);
+    background:var(--pink); color:#fff; font-weight:900; letter-spacing:.12em;
+    padding:7px 20px; border-radius:999px; border:2px solid var(--ink);
+    box-shadow:3px 3px 0 var(--ink); font-size:15px;
+  }
+  /* 分頁 */
+  .tabs{display:flex;gap:10px;flex-wrap:wrap;margin:26px 0 18px}
+  .tab-btn{
+    flex:1 1 150px; cursor:pointer; font:inherit; font-weight:900; font-size:16px;
+    padding:13px 10px; border-radius:18px; border:2.5px solid var(--ink);
+    background:var(--paper); color:var(--ink); box-shadow:4px 4px 0 var(--line);
+    transition:transform .12s, box-shadow .12s;
+  }
+  .tab-btn:hover{transform:translateY(-2px)}
+  .tab-btn.active{background:var(--yellow); box-shadow:4px 4px 0 var(--ink); transform:rotate(-1deg)}
+  .tab-btn small{display:block;font-size:11px;letter-spacing:.25em;color:var(--muted);margin-bottom:2px}
+  .tab-btn.active small{color:var(--ink)}
+  /* 卡片 */
+  .card{
+    background:var(--paper); border:2.5px solid var(--ink); border-radius:24px;
+    padding:24px; margin-bottom:22px; box-shadow:6px 6px 0 rgba(127,216,190,.5);
+    position:relative;
+  }
+  .card.pink{box-shadow:6px 6px 0 rgba(255,143,171,.5)}
+  .card.yellow{box-shadow:6px 6px 0 rgba(255,214,110,.65)}
+  .card h2{
+    margin:0 0 6px; font-family:"Noto Serif TC","Songti TC",serif;
+    font-size:26px; font-weight:900; letter-spacing:.04em;
+  }
+  .card h3{margin:22px 0 10px;font-size:18px;font-weight:900}
+  .sticker{
+    display:inline-block; transform:rotate(-2deg); font-size:12px; font-weight:900;
+    letter-spacing:.2em; padding:4px 12px; border-radius:999px;
+    border:2px solid var(--ink); margin-bottom:10px;
+  }
+  .sticker.mint{background:var(--mint-soft)} .sticker.pink{background:var(--pink-soft)}
+  .sticker.yellow{background:var(--yellow-soft)}
+  .hint{color:var(--muted);font-size:14px;line-height:1.7;margin:4px 0 14px}
+  .hidden{display:none !important}
+  /* 表單 */
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px}
+  label.f{display:block;font-weight:800;font-size:14px;margin-bottom:6px}
+  select,input[type=text],input[type=number],input[type=password],textarea{
+    width:100%; font:inherit; font-size:16px; color:var(--ink);
+    background:#fff; border:2px solid var(--line); border-radius:14px;
+    padding:11px 13px; outline:none;
+  }
+  select:focus,input:focus,textarea:focus{border-color:var(--pink); box-shadow:0 0 0 3px var(--pink-soft)}
+  textarea{min-height:96px;resize:vertical;line-height:1.7}
+  .ranges{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:12px;margin:8px 0 4px}
+  .range-box{
+    border:2px dashed var(--pink); border-radius:16px; padding:10px;
+    background:linear-gradient(180deg,#fff, var(--pink-soft)); text-align:center;
+  }
+  .range-box:nth-child(3n+2){border-color:var(--mint);background:linear-gradient(180deg,#fff,var(--mint-soft))}
+  .range-box:nth-child(3n){border-color:#e9bc3f;background:linear-gradient(180deg,#fff,var(--yellow-soft))}
+  .range-box label{display:block;font-weight:900;font-size:15px;margin-bottom:7px}
+  .range-box input{text-align:center;font-weight:800}
+  .total-line{
+    margin:14px 0 4px; font-weight:900; font-size:17px; text-align:right;
+  }
+  .total-line b{
+    display:inline-block;background:var(--ink);color:var(--yellow);
+    border-radius:999px;padding:3px 16px;margin-left:8px;font-size:19px;
+  }
+  .btn{
+    cursor:pointer;font:inherit;font-weight:900;font-size:16px;letter-spacing:.06em;
+    border:2.5px solid var(--ink);border-radius:999px;padding:12px 28px;
+    background:var(--pink);color:#fff;box-shadow:4px 4px 0 var(--ink);
+    transition:transform .12s, box-shadow .12s;
+  }
+  .btn:hover{transform:translate(-1px,-1px);box-shadow:5px 5px 0 var(--ink)}
+  .btn:active{transform:translate(2px,2px);box-shadow:2px 2px 0 var(--ink)}
+  .btn:disabled{opacity:.55;cursor:wait}
+  .btn.mint{background:var(--mint);color:var(--ink)}
+  .btn.yellow{background:var(--yellow);color:var(--ink)}
+  .btn.ghost{background:#fff;color:var(--ink);box-shadow:3px 3px 0 var(--line);padding:9px 20px;font-size:14px}
+  .btn-row{display:flex;gap:12px;flex-wrap:wrap;margin-top:20px;align-items:center}
+  .msg{margin-top:16px;padding:14px 18px;border-radius:16px;font-weight:800;line-height:1.7;display:none}
+  .msg.ok{display:block;background:var(--mint-soft);border:2px dashed var(--mint)}
+  .msg.err{display:block;background:#ffe1e1;border:2px dashed #e57373;color:#8c2f2f}
+  /* 獎項 */
+  .award-block{border:2px dashed var(--line);border-radius:18px;padding:16px;margin-bottom:14px;background:#fff}
+  .award-block h4{margin:0 0 10px;font-size:17px;font-weight:900}
+  .award-block h4::before{content:"★ ";color:#e9bc3f}
+  .name-row{display:flex;gap:10px;margin-bottom:9px}
+  .name-row input{flex:1}
+  .name-row button{
+    cursor:pointer;font:inherit;font-weight:900;border:2px solid var(--ink);
+    background:var(--pink-soft);border-radius:12px;padding:0 14px;
+  }
+  .add-name{
+    cursor:pointer;font:inherit;font-weight:800;font-size:14px;background:none;border:none;
+    color:#d15b7f;text-decoration:underline;text-underline-offset:3px;padding:2px 0;
+  }
+  /* 後台 */
+  .check-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+  .check-box{border:2px dashed var(--line);border-radius:16px;padding:13px 15px;background:#fff}
+  .check-box .gtitle{font-weight:900;margin-bottom:8px}
+  .check-box label{display:inline-flex;align-items:center;gap:5px;margin:0 10px 7px 0;font-size:15px;cursor:pointer}
+  .check-box input[type=checkbox]{width:18px;height:18px;accent-color:var(--pink)}
+  .check-box input[type=number]{width:76px;padding:6px 9px;display:inline-block}
+  table{width:100%;border-collapse:collapse;font-size:15px;background:#fff;border-radius:14px;overflow:hidden}
+  th,td{border:1.5px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
+  th{background:var(--yellow-soft);font-weight:900;white-space:nowrap}
+  .table-scroll{overflow-x:auto;border-radius:14px}
+  /* 長條圖 */
+  .chart{margin:14px 0 6px}
+  .bar-row{display:grid;grid-template-columns:64px 1fr 52px;align-items:center;gap:10px;margin-bottom:8px}
+  .bar-row .blabel{font-weight:900;text-align:right;font-size:14px}
+  .bar-track{background:var(--cream);border:2px solid var(--line);border-radius:999px;height:24px;overflow:hidden}
+  .bar-fill{height:100%;border-radius:999px;background:repeating-linear-gradient(45deg,var(--pink) 0 12px,#ffa8c0 12px 24px);min-width:0;transition:width .5s}
+  .bar-row:nth-child(3n+2) .bar-fill{background:repeating-linear-gradient(45deg,var(--mint) 0 12px,#a5e6d2 12px 24px)}
+  .bar-row:nth-child(3n) .bar-fill{background:repeating-linear-gradient(45deg,var(--yellow) 0 12px,#ffe29a 12px 24px)}
+  .bar-row .bnum{font-weight:900}
+  .note-box{border:2px dashed var(--mint);background:var(--mint-soft);border-radius:16px;padding:14px 17px;margin-bottom:12px;line-height:1.75}
+  .note-box.pink{border-color:var(--pink);background:var(--pink-soft)}
+  .note-box b.tag{display:inline-block;background:#fff;border:2px solid var(--ink);border-radius:999px;padding:1px 12px;margin-bottom:6px;font-size:13px}
+  .admin-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+  footer{text-align:center;color:var(--muted);font-size:13px;letter-spacing:.15em;margin-top:8px}
+  @media (max-width:560px){
+    .card{padding:19px 16px}
+    .bar-row{grid-template-columns:54px 1fr 42px}
+    .btn{width:100%}
+    .btn.ghost{width:auto}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="masthead">
+    <div class="issue"><span>★ SCHOOL LIFE ★</span><span>成績統計特刊</span></div>
+    <h1>班級<span class="hl">成績統計</span>登記</h1>
+    <p class="sub">級距人數、學習迷思、補救策略，還有得獎名單，一次登記完成 ♪</p>
+    <span class="period-badge" id="periodBadge">讀取中…</span>
+  </header>
+
+  <nav class="tabs">
+    <button class="tab-btn active" data-tab="score"><small>PART A</small>登記級距成績</button>
+    <button class="tab-btn" data-tab="award"><small>PART B</small>填報得獎人選</button>
+  </nav>
+
+  <!-- 前台 A -->
+  <section id="tab-score">
+    <div class="card pink">
+      <span class="sticker pink">STEP 1</span>
+      <h2>選擇年級、班級與科目</h2>
+      <p class="hint">先選好年級和班級，再選科目，就可以開始登記這一科的級距人數囉。</p>
+      <div class="grid">
+        <div><label class="f" for="sGrade">年級</label><select id="sGrade"></select></div>
+        <div><label class="f" for="sClass">班級</label><select id="sClass"></select></div>
+        <div><label class="f" for="sSubject">科目</label><select id="sSubject"></select></div>
+      </div>
+    </div>
+    <div class="card">
+      <span class="sticker mint">STEP 2</span>
+      <h2>登記分數級距人數</h2>
+      <p class="hint">在每個分數級距填入人數，沒有人的級距留空或填 0 都可以。</p>
+      <div class="ranges" id="rangeInputs"></div>
+      <div class="total-line">全班總人數<b id="rangeTotal">0</b></div>
+      <h3>學習迷思</h3>
+      <textarea id="sMisconception" placeholder="例如：學生在分數加減時，常常忘記先通分…"></textarea>
+      <h3>補救策略</h3>
+      <textarea id="sRemedy" placeholder="例如：利用圖像表徵重新教學，並安排小組練習…"></textarea>
+      <div class="btn-row">
+        <button class="btn" id="sSubmit">送出登記 ♪</button>
+        <button class="btn ghost hidden" id="sAgain">再填一筆</button>
+      </div>
+      <div class="msg" id="sMsg"></div>
+    </div>
+  </section>
+
+  <!-- 前台 B -->
+  <section id="tab-award" class="hidden">
+    <div class="card yellow">
+      <span class="sticker yellow">AWARDS</span>
+      <h2>填報得獎人選</h2>
+      <p class="hint">先選年級和班級，再填入各獎項的得獎學生姓名。同一個獎項有多人時，可以按「＋ 再加一位」。</p>
+      <div class="grid">
+        <div><label class="f" for="aGrade">年級</label><select id="aGrade"></select></div>
+        <div><label class="f" for="aClass">班級</label><select id="aClass"></select></div>
+      </div>
+      <h3>各獎項得獎姓名</h3>
+      <div id="awardForm"></div>
+      <div class="btn-row">
+        <button class="btn mint" id="aSubmit">送出得獎名單 ★</button>
+        <button class="btn ghost hidden" id="aAgain">再填一班</button>
+      </div>
+      <div class="msg" id="aMsg"></div>
+    </div>
+  </section>
+
+    <footer>★ GRADE STATISTICS MAGAZINE ★<br>
+    <a href="admin.html" style="color:var(--muted);text-decoration:none;font-size:12px">後台管理</a>
+  </footer>
+</div>
+<script>
+"use strict";
+const SUPABASE_URL = "https://wbfnqoeroevpoflbfbyf.supabase.co";
+const ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6IndiZm5xb2Vyb2V2cG9mbGJmYnlmIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTcyMzAwMTcsImV4cCI6MjExMjgwNjAxN30.cLepBILpW6vjKSckRfEgmGCDulb8-hm_0lWPPEKgI8A";
+const RANGES = ["100","90-99","80-89","70-79","60-69","50-59","40-49","30-39","20-29","10-19","0-9"];
+const ALL_SUBJECTS = ["國語","數學","英文","社會","自然"];
+const GRADE_NAMES = {1:"一年級",2:"二年級",3:"三年級",4:"四年級",5:"五年級",6:"六年級"};
+const DEFAULT_AWARDS = ["學業優良獎","品德優良獎","服務熱心獎"];
+
+let settings = {
+  period: {year:114, term:1},
+  grade_config: {
+    grades:[1,2,3,4,5,6],
+    class_counts:{"1":4,"2":4,"3":4,"4":4,"5":4,"6":4},
+    subjects:{
+      "1":["國語","數學"], "2":["國語","數學"],
+      "3":["國語","數學","英文","社會","自然"],
+      "4":["國語","數學","英文","社會","自然"],
+      "5":["國語","數學","英文","社會","自然"],
+      "6":["國語","數學","英文","社會","自然"]
+    }
+  },
+  award_items: {by_grade:{"1":DEFAULT_AWARDS.slice(),"2":DEFAULT_AWARDS.slice(),"3":DEFAULT_AWARDS.slice(),"4":DEFAULT_AWARDS.slice(),"5":DEFAULT_AWARDS.slice(),"6":DEFAULT_AWARDS.slice()}}
+};
+
+const $ = id => document.getElementById(id);
+function esc(s){
+  return String(s == null ? "" : s)
+    .replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;")
+    .replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+}
+function showMsg(id, text, ok){
+  const el = $(id);
+  el.textContent = text;
+  el.className = "msg " + (ok ? "ok" : "err");
+}
+function hideMsg(id){ const el=$(id); el.className="msg"; el.textContent=""; }
+
+async function api(path, options, useAdmin){
+  options = options || {};
+  const headers = Object.assign({
+    "apikey": ANON_KEY,
+    "Authorization": "Bearer " + (useAdmin && adminToken ? adminToken : ANON_KEY),
+    "Content-Type": "application/json"
+  }, options.headers || {});
+  const res = await fetch(SUPABASE_URL + path, Object.assign({}, options, {headers}));
+  const text = await res.text();
+  let data = null;
+  if (text) { try { data = JSON.parse(text); } catch(e) { data = text; } }
+  if (!res.ok) {
+    const detail = (data && (data.message || data.msg || data.error_description || data.error)) || ("HTTP " + res.status);
+    throw new Error(detail);
+  }
+  return data;
+}
+
+/* ---------- 設定讀取 ---------- */
+async function loadSettings(){
+  try {
+    const rows = await api("/rest/v1/settings?select=key,value");
+    (rows || []).forEach(r => { if (r && r.key) settings[r.key] = r.value; });
+  } catch(e) { /* 讀不到就用預設值 */ }
+  // 補齊可能缺漏的欄位
+  const gc = settings.grade_config || {};
+  gc.grades = (gc.grades && gc.grades.length) ? gc.grades : [1,2,3,4,5,6];
+  gc.class_counts = gc.class_counts || {};
+  gc.subjects = gc.subjects || {};
+  settings.grade_config = gc;
+  const ai = settings.award_items || {};
+  ai.by_grade = ai.by_grade || {};
+  settings.award_items = ai;
+  if (!settings.period || !settings.period.year) settings.period = {year:114, term:1};
+  renderAll();
+}
+function periodText(){
+  return settings.period.year + " 學年度 第 " + settings.period.term + " 期";
+}
+function classOptions(grade){
+  const count = parseInt((settings.grade_config.class_counts || {})[String(grade)], 10) || 4;
+  const list = [];
+  for (let i = 1; i <= count; i++) list.push(String(grade * 100 + i));
+  return list;
+}
+function fillSelect(el, values, labelFn){
+  const prev = el.value;
+  el.innerHTML = values.map(v =>
+    '<option value="' + esc(v) + '">' + esc(labelFn ? labelFn(v) : v) + "</option>"
+  ).join("");
+  if (values.map(String).includes(prev)) el.value = prev;
+}
+function gradeLabel(g){ return GRADE_NAMES[g] || (g + "年級"); }
+
+/* ---------- 前台 A ---------- */
+function buildRangeInputs(){
+  $("rangeInputs").innerHTML = RANGES.map(r =>
+    '<div class="range-box"><label for="range-' + r + '">' + r + ' 分</label>' +
+    '<input type="number" min="0" inputmode="numeric" id="range-' + r + '" data-range="' + r + '" placeholder="0"></div>'
+  ).join("");
+  document.querySelectorAll("#rangeInputs input").forEach(inp => {
+    inp.addEventListener("input", updateRangeTotal);
+  });
+  updateRangeTotal();
+}
+function updateRangeTotal(){
+  let total = 0;
+  document.querySelectorAll("#rangeInputs input").forEach(inp => {
+    total += parseInt(inp.value, 10) || 0;
+  });
+  $("rangeTotal").textContent = total;
+}
+function refreshScoreSelectors(){
+  const grades = settings.grade_config.grades;
+  fillSelect($("sGrade"), grades, gradeLabel);
+  const g = $("sGrade").value;
+  fillSelect($("sClass"), classOptions(g), c => c + " 班");
+  const subjects = (settings.grade_config.subjects || {})[String(g)] || ALL_SUBJECTS;
+  fillSelect($("sSubject"), subjects);
+}
+async function submitScore(){
+  hideMsg("sMsg");
+  const ranges = {};
+  let total = 0;
+  document.querySelectorAll("#rangeInputs input").forEach(inp => {
+    const n = parseInt(inp.value, 10) || 0;
+    ranges[inp.dataset.range] = n;
+    total += n;
+  });
+  if (total <= 0) { showMsg("sMsg", "還沒有填入任何級距人數喔，請先填寫再送出。", false); return; }
+  const payload = {
+    year: settings.period.year,
+    term: settings.period.term,
+    grade: parseInt($("sGrade").value, 10),
+    class_name: $("sClass").value,
+    subject: $("sSubject").value,
+    ranges: ranges,
+    misconception: $("sMisconception").value.trim(),
+    remedy: $("sRemedy").value.trim()
+  };
+  const btn = $("sSubmit");
+  btn.disabled = true; btn.textContent = "送出中…";
+  try {
+    await api("/rest/v1/submissions", {
+      method: "POST",
+      headers: {"Prefer": "return=minimal"},
+      body: JSON.stringify(payload)
+    });
+    showMsg("sMsg", "登記成功！謝謝老師的填報 ♪（" + payload.class_name + " 班・" + payload.subject + "・共 " + total + " 人）", true);
+    $("sAgain").classList.remove("hidden");
+  } catch(e) {
+    showMsg("sMsg", "送出失敗，請檢查網路後再試一次。（" + e.message + "）", false);
+  } finally {
+    btn.disabled = false; btn.textContent = "送出登記 ♪";
+  }
+}
+
+/* ---------- 前台 B ---------- */
+function refreshAwardSelectors(){
+  const grades = settings.grade_config.grades;
+  fillSelect($("aGrade"), grades, gradeLabel);
+  fillSelect($("aClass"), classOptions($("aGrade").value), c => c + " 班");
+  buildAwardForm();
+}
+function buildAwardForm(){
+  const g = String($("aGrade").value);
+  const items = (settings.award_items.by_grade || {})[g] || DEFAULT_AWARDS;
+  if (!items.length) {
+    $("awardForm").innerHTML = '<p class="hint">這個年級本期尚未設定得獎項目。</p>';
+    return;
+  }
+  $("awardForm").innerHTML = items.map(item =>
+    '<div class="award-block" data-award="' + esc(item) + '">' +
+      "<h4>" + esc(item) + "</h4>" +
+      '<div class="names">' +
+        '<div class="name-row"><input type="text" placeholder="得獎學生姓名">' +
+        '<button type="button" class="del-name" title="移除這一列">✕</button></div>' +
+      "</div>" +
+      '<button type="button" class="add-name">＋ 再加一位</button>' +
+    "</div>"
+  ).join("");
+  document.querySelectorAll("#awardForm .add-name").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const names = btn.parentElement.querySelector(".names");
+      const row = document.createElement("div");
+      row.className = "name-row";
+      row.innerHTML = '<input type="text" placeholder="得獎學生姓名"><button type="button" class="del-name" title="移除這一列">✕</button>';
+      names.appendChild(row);
+      bindDelButtons();
+      row.querySelector("input").focus();
+    });
+  });
+  bindDelButtons();
+}
+function bindDelButtons(){
+  document.querySelectorAll("#awardForm .del-name").forEach(btn => {
+    btn.onclick = () => {
+      const row = btn.parentElement;
+      const names = row.parentElement;
+      if (names.children.length > 1) row.remove();
+      else row.querySelector("input").value = "";
+    };
+  });
+}
+async function submitAwards(){
+  hideMsg("aMsg");
+  const rows = [];
+  document.querySelectorAll("#awardForm .award-block").forEach(block => {
+    const item = block.dataset.award;
+    block.querySelectorAll("input").forEach(inp => {
+      const name = inp.value.trim();
+      if (name) rows.push({
+        year: settings.period.year,
+        term: settings.period.term,
+        grade: parseInt($("aGrade").value, 10),
+        class_name: $("aClass").value,
+        award_item: item,
+        student_name: name
+      });
+    });
+  });
+  if (!rows.length) { showMsg("aMsg", "還沒有填入任何得獎姓名喔。", false); return; }
+  const btn = $("aSubmit");
+  btn.disabled = true; btn.textContent = "送出中…";
+  try {
+    await api("/rest/v1/awards", {
+      method: "POST",
+      headers: {"Prefer": "return=minimal"},
+      body: JSON.stringify(rows)
+    });
+    showMsg("aMsg", "得獎名單送出成功！共登記 " + rows.length + " 位得獎學生 ★", true);
+    $("aAgain").classList.remove("hidden");
+  } catch(e) {
+    showMsg("aMsg", "送出失敗，請檢查網路後再試一次。（" + e.message + "）", false);
+  } finally {
+    btn.disabled = false; btn.textContent = "送出得獎名單 ★";
+  }
+}
+
+
+/* ---------- 初始化 ---------- */
+function renderAll(){
+  $("periodBadge").textContent = "★ " + periodText() + " ★";
+  refreshScoreSelectors();
+  refreshAwardSelectors();
+}
+document.querySelectorAll(".tab-btn").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.toggle("active", b === btn));
+    ["score","award"].forEach(t => {
+      $("tab-" + t).classList.toggle("hidden", t !== btn.dataset.tab);
+    });
+  });
+});
+$("sGrade").addEventListener("change", refreshScoreSelectors);
+$("aGrade").addEventListener("change", refreshAwardSelectors);
+$("sSubmit").addEventListener("click", submitScore);
+$("sAgain").addEventListener("click", () => {
+  document.querySelectorAll("#rangeInputs input").forEach(i => i.value = "");
+  $("sMisconception").value = ""; $("sRemedy").value = "";
+  updateRangeTotal(); hideMsg("sMsg"); $("sAgain").classList.add("hidden");
+  window.scrollTo({top: 0, behavior: "smooth"});
+});
+$("aSubmit").addEventListener("click", submitAwards);
+$("aAgain").addEventListener("click", () => {
+  buildAwardForm(); hideMsg("aMsg"); $("aAgain").classList.add("hidden");
+  window.scrollTo({top: 0, behavior: "smooth"});
+});
+
+buildRangeInputs();
+renderAll();
+loadSettings();
+</script>
+</body>
+</html>
