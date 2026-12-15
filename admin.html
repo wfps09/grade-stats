@@ -153,6 +153,9 @@
   th,td{border:1.5px solid var(--line);padding:9px 11px;text-align:left;vertical-align:top}
   th{background:var(--yellow-soft);font-weight:900;white-space:nowrap}
   .table-scroll{overflow-x:auto;border-radius:14px}
+  .full-table th,.full-table td{white-space:nowrap}
+  .full-table td.num,.full-table th.num{text-align:center}
+  .full-table td.wrap-cell{white-space:pre-wrap;word-break:break-word;min-width:180px;max-width:320px;line-height:1.6}
   /* 長條圖 */
   .chart{margin:14px 0 6px}
   .bar-row{display:grid;grid-template-columns:64px 1fr 52px;align-items:center;gap:10px;margin-bottom:8px}
@@ -244,6 +247,13 @@
         </div>
         <div class="msg" id="statMsg"></div>
         <div id="statResult"></div>
+        <h3>全期登記資料</h3>
+        <p class="hint">逐筆列出上方「查看期數」的全部登記資料，按年級、班級排序（同班再按科目排序）。切換查看期數時會一起更新。</p>
+        <div class="btn-row" style="margin-top:0">
+          <button class="btn mint" id="loadFullBtn">載入全期資料</button>
+        </div>
+        <div class="msg" id="fullMsg"></div>
+        <div id="fullList" style="margin-top:16px"></div>
       </div>
 
       <div class="card yellow">
@@ -297,6 +307,7 @@ let adminToken = sessionStorage.getItem("adminToken") || "";
 let adminRefreshToken = sessionStorage.getItem("adminRefreshToken") || "";
 let adminExpiresAt = parseInt(sessionStorage.getItem("adminExpiresAt") || "0", 10) || 0;
 let refreshPromise = null;
+let settingsLoaded = false;
 
 const $ = id => document.getElementById(id);
 function esc(s){
@@ -423,7 +434,9 @@ async function loadSettings(){
   ai.by_grade = ai.by_grade || {};
   settings.award_items = ai;
   if (!settings.period || !settings.period.year) settings.period = {year:114, term:1};
+  settingsLoaded = true;
   renderAll();
+  if (adminToken && !$("adminPanel").classList.contains("hidden")) loadFullList();
 }
 
 /* ---------- 期數編碼（六碼選項制） ----------
@@ -508,6 +521,7 @@ function applyViewPeriod(){
   updateViewPeriodLabel();
   showMsg("viewMsg", "已切換查看 " + viewPeriodText() + "，正在載入統計與得獎名單…", true);
   loadStats();
+  loadFullList();
   loadAwardList();
 }
 function classOptions(grade){
@@ -558,6 +572,7 @@ function enterAdmin(){
   $("loginCard").classList.add("hidden");
   $("adminPanel").classList.remove("hidden");
   renderAdminForms();
+  if (settingsLoaded) loadFullList();
 }
 async function upsertSetting(key, value){
   await api("/rest/v1/settings", {
@@ -711,6 +726,61 @@ function renderStats(rows, grade, subject){
   }).join("");
   box.innerHTML = html;
 }
+async function loadFullList(){
+  hideMsg("fullMsg");
+  const btn = $("loadFullBtn");
+  btn.disabled = true; btn.textContent = "讀取中…";
+  try {
+    const rows = await api(
+      "/rest/v1/submissions?select=*&" + periodQuery() +
+      "&order=grade.asc,class_name.asc,created_at.asc", {}, true) || [];
+    renderFullList(rows);
+  } catch(e) {
+    showMsg("fullMsg", "讀取失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
+  } finally {
+    btn.disabled = false; btn.textContent = "載入全期資料";
+  }
+}
+function renderFullList(rows){
+  const box = $("fullList");
+  if (!rows.length) {
+    box.innerHTML = '<p class="hint">' + esc(viewPeriodText()) + " 尚無登記資料。</p>";
+    showMsg("fullMsg", viewPeriodText() + " 全期登記資料共 0 筆。", true);
+    return;
+  }
+  const subjectOrder = s => {
+    const i = ALL_SUBJECTS.indexOf(s);
+    return i === -1 ? ALL_SUBJECTS.length : i;
+  };
+  const sorted = rows.slice().sort((a, b) => {
+    if (Number(a.grade) !== Number(b.grade)) return Number(a.grade) - Number(b.grade);
+    const ca = String(a.class_name || ""), cb = String(b.class_name || "");
+    const na = parseInt(ca, 10), nb = parseInt(cb, 10);
+    if (!isNaN(na) && !isNaN(nb) && na !== nb) return na - nb;
+    if (ca !== cb) return ca < cb ? -1 : 1;
+    if (subjectOrder(a.subject) !== subjectOrder(b.subject)) {
+      return subjectOrder(a.subject) - subjectOrder(b.subject);
+    }
+    return String(a.created_at || "") < String(b.created_at || "") ? -1 : 1;
+  });
+  let html = '<div class="table-scroll"><table class="full-table"><tr>' +
+    "<th>年級</th><th>班級</th><th>科目</th>" +
+    RANGES.map(r => '<th class="num">' + r + "</th>").join("") +
+    '<th class="num">總人數</th><th>迷思</th><th>補救</th></tr>';
+  html += sorted.map(row => {
+    const counts = RANGES.map(r => parseInt((row.ranges || {})[r], 10) || 0);
+    const total = counts.reduce((a, b) => a + b, 0);
+    return "<tr><td>" + esc(gradeLabel(row.grade)) + "</td><td>" + esc(row.class_name) +
+      " 班</td><td>" + esc(row.subject) + "</td>" +
+      counts.map(c => '<td class="num">' + c + "</td>").join("") +
+      '<td class="num"><b>' + total + '</b></td>' +
+      '<td class="wrap-cell">' + (esc(row.misconception) || "（未填寫）") + "</td>" +
+      '<td class="wrap-cell">' + (esc(row.remedy) || "（未填寫）") + "</td></tr>";
+  }).join("");
+  html += "</table></div>";
+  box.innerHTML = html;
+  showMsg("fullMsg", "已載入 " + viewPeriodText() + " 全期登記資料，共 " + sorted.length + " 筆。", true);
+}
 function csvCell(v){
   const s = String(v == null ? "" : v);
   return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -806,6 +876,7 @@ $("statGrade").addEventListener("change", refreshStatSubjects);
 $("applyViewBtn").addEventListener("click", applyViewPeriod);
 $("viewPeriodCode").addEventListener("change", () => { viewPeriodTouched = true; });
 $("statBtn").addEventListener("click", loadStats);
+$("loadFullBtn").addEventListener("click", loadFullList);
 $("exportScoreBtn").addEventListener("click", exportScores);
 $("loadAwardsBtn").addEventListener("click", loadAwardList);
 $("exportAwardBtn").addEventListener("click", exportAwards);
