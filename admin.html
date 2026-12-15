@@ -308,6 +308,7 @@ let adminRefreshToken = sessionStorage.getItem("adminRefreshToken") || "";
 let adminExpiresAt = parseInt(sessionStorage.getItem("adminExpiresAt") || "0", 10) || 0;
 let refreshPromise = null;
 let settingsLoaded = false;
+let settingsError = false;
 
 const $ = id => document.getElementById(id);
 function esc(s){
@@ -419,11 +420,36 @@ async function api(path, options, useAdmin){
 }
 
 /* ---------- 設定讀取 ---------- */
+function setSettingsControlsEnabled(enabled){
+  ["saveSettingsBtn","saveAwardItemsBtn","applyViewBtn","statBtn","exportScoreBtn",
+   "loadFullBtn","loadAwardsBtn","exportAwardBtn"].forEach(id => {
+    const el = $(id); if (el) el.disabled = !enabled;
+  });
+}
 async function loadSettings(){
   try {
     const rows = await api("/rest/v1/settings?select=key,value");
-    (rows || []).forEach(r => { if (r && r.key) settings[r.key] = r.value; });
-  } catch(e) { /* 讀不到就用預設值 */ }
+    let hasPeriod = false;
+    (rows || []).forEach(r => {
+      if (r && r.key) { settings[r.key] = r.value; if (r.key === "period") hasPeriod = true; }
+    });
+    if (!hasPeriod || !settings.period || !settings.period.year) {
+      throw new Error("settings period missing");
+    }
+    settingsLoaded = true;
+    settingsError = false;
+  } catch(e) {
+    console.error("loadSettings failed", e);
+    settingsLoaded = false;
+    settingsError = true;
+    renderAll();
+    setSettingsControlsEnabled(false);
+    $("periodBadge").textContent = "⚠ 設定讀取失敗";
+    const text = "系統設定讀取失敗，後台功能暫停使用（避免用錯誤期數操作）。請檢查網路後重新整理頁面。";
+    showMsg("loginMsg", text, false);
+    showMsg("settingsMsg", text, false);
+    return;
+  }
   // 補齊可能缺漏的欄位
   const gc = settings.grade_config || {};
   gc.grades = (gc.grades && gc.grades.length) ? gc.grades : [1,2,3,4,5,6];
@@ -433,9 +459,8 @@ async function loadSettings(){
   const ai = settings.award_items || {};
   ai.by_grade = ai.by_grade || {};
   settings.award_items = ai;
-  if (!settings.period || !settings.period.year) settings.period = {year:114, term:1};
-  settingsLoaded = true;
   renderAll();
+  setSettingsControlsEnabled(true);
   if (adminToken && !$("adminPanel").classList.contains("hidden")) loadFullList();
 }
 
@@ -469,7 +494,7 @@ function parsePeriodCode(value){
 
 function periodOptions(){
   const list = [];
-  for (let y = 113; y <= 122; y++) {
+  for (let y = 110; y <= 130; y++) {
     [11, 12, 21, 22, 29].forEach(t => list.push({year: y, term: t}));
   }
   return list;
@@ -484,12 +509,18 @@ function parsePeriodValue(value){
   return {year: parseInt(m[1], 10), term: parseInt(m[2], 10)};
 }
 function fillPeriodSelect(el, selected){
-  if (!el.options.length) {
-    el.innerHTML = periodOptions().map(p =>
-      '<option value="' + periodValue(p) + '">' + esc(periodCode(p)) + "</option>"
-    ).join("");
+  const prev = el.value;
+  const options = periodOptions();
+  const wanted = selected ? periodValue(selected) : prev;
+  if (wanted && !options.some(p => periodValue(p) === wanted)) {
+    const extra = parsePeriodValue(wanted);
+    if (extra) options.push(extra);
   }
-  if (selected) el.value = periodValue(selected);
+  options.sort((a, b) => (a.year - b.year) || (a.term - b.term));
+  el.innerHTML = options.map(p =>
+    '<option value="' + periodValue(p) + '">' + esc(periodCode(p)) + "</option>"
+  ).join("");
+  if (wanted) el.value = wanted;
 }
 function periodText(){
   return periodCode(settings.period);
@@ -525,7 +556,7 @@ function applyViewPeriod(){
   loadAwardList();
 }
 function classOptions(grade){
-  const count = parseInt((settings.grade_config.class_counts || {})[String(grade)], 10) || 4;
+  const count = Math.min(30, Math.max(1, parseInt((settings.grade_config.class_counts || {})[String(grade)], 10) || 4));
   const list = [];
   for (let i = 1; i <= count; i++) list.push(String(grade * 100 + i));
   return list;
@@ -574,12 +605,16 @@ function enterAdmin(){
   renderAdminForms();
   if (settingsLoaded) loadFullList();
 }
-async function upsertSetting(key, value){
+async function upsertSettings(entries){
+  // 一次送出多筆設定，避免只存成功一半
   await api("/rest/v1/settings", {
     method: "POST",
     headers: {"Prefer": "resolution=merge-duplicates,return=minimal"},
-    body: JSON.stringify([{key: key, value: value}])
+    body: JSON.stringify(entries)
   }, true);
+}
+async function upsertSetting(key, value){
+  await upsertSettings([{key: key, value: value}]);
 }
 
 /* ---------- 後台設定表單 ---------- */
@@ -610,11 +645,16 @@ function renderAdminForms(){
 }
 function refreshStatSubjects(){
   const g = String($("statGrade").value || 1);
-  const subjects = (settings.grade_config.subjects || {})[g];
-  fillSelect($("statSubject"), (subjects && subjects.length) ? subjects : ALL_SUBJECTS);
+  const subjects = (settings.grade_config.subjects || {})[g] || [];
+  if (subjects.length) {
+    fillSelect($("statSubject"), subjects);
+  } else {
+    $("statSubject").innerHTML = '<option value="">本年級尚未開放科目</option>';
+  }
 }
 async function saveSettings(){
   hideMsg("settingsMsg");
+  if (!settingsLoaded) { showMsg("settingsMsg", "系統設定尚未成功載入，無法儲存。請重新整理頁面再試。", false); return; }
   const parsedPeriod = parsePeriodValue($("setPeriodCode").value);
   if (!parsedPeriod) { showMsg("settingsMsg", "請從下拉選單選擇目前填寫期數，例如 1151-1。", false); return; }
   const year = parsedPeriod.year;
@@ -622,31 +662,40 @@ async function saveSettings(){
   const grades = Array.from(document.querySelectorAll(".gc-grade:checked")).map(el => parseInt(el.value, 10));
   if (!grades.length) { showMsg("settingsMsg", "至少要勾選一個年級喔。", false); return; }
   const classCounts = {}, subjects = {};
-  [1,2,3,4,5,6].forEach(g => {
+  for (const g of [1,2,3,4,5,6]) {
     const countEl = document.querySelector('.gc-count[data-grade="' + g + '"]');
-    classCounts[String(g)] = Math.max(1, parseInt(countEl.value, 10) || 1);
+    const raw = String(countEl.value == null ? "" : countEl.value).trim();
+    if (!/^\d+$/.test(raw) || parseInt(raw, 10) < 1 || parseInt(raw, 10) > 30) {
+      showMsg("settingsMsg", gradeLabel(g) + "的班級數不正確：請填 1 到 30 的整數。", false);
+      return;
+    }
+    classCounts[String(g)] = parseInt(raw, 10);
     subjects[String(g)] = Array.from(
       document.querySelectorAll('.gc-subject[data-grade="' + g + '"]:checked')
     ).map(el => el.value);
-  });
+  }
   const btn = $("saveSettingsBtn");
   btn.disabled = true; btn.textContent = "儲存中…";
   try {
-    await upsertSetting("period", {year: year, term: term});
-    await upsertSetting("grade_config", {grades: grades, class_counts: classCounts, subjects: subjects});
+    await upsertSettings([
+      {key: "period", value: {year: year, term: term}},
+      {key: "grade_config", value: {grades: grades, class_counts: classCounts, subjects: subjects}}
+    ]);
     settings.period = {year: year, term: term};
     settings.grade_config = {grades: grades, class_counts: classCounts, subjects: subjects};
     renderAll();
     renderAdminForms();
     showMsg("settingsMsg", "設定儲存成功！前台已同步更新 ♪", true);
   } catch(e) {
-    showMsg("settingsMsg", "儲存失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
+    console.error("saveSettings failed", e);
+    showMsg("settingsMsg", "儲存失敗，設定未變更。請確認登入狀態後再試一次。", false);
   } finally {
-    btn.disabled = false; btn.textContent = "儲存設定";
+    btn.disabled = !settingsLoaded; btn.textContent = "儲存設定";
   }
 }
 async function saveAwardItems(){
   hideMsg("awardItemsMsg");
+  if (!settingsLoaded) { showMsg("awardItemsMsg", "系統設定尚未成功載入，無法儲存。請重新整理頁面再試。", false); return; }
   const byGrade = {};
   [1,2,3,4,5,6].forEach(g => {
     byGrade[String(g)] = $("awardItems-" + g).value
@@ -659,9 +708,10 @@ async function saveAwardItems(){
     settings.award_items = {by_grade: byGrade};
     showMsg("awardItemsMsg", "得獎項目儲存成功！", true);
   } catch(e) {
-    showMsg("awardItemsMsg", "儲存失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
+    console.error("saveAwardItems failed", e);
+    showMsg("awardItemsMsg", "儲存失敗，請確認登入狀態後再試一次。", false);
   } finally {
-    btn.disabled = false; btn.textContent = "儲存得獎項目";
+    btn.disabled = !settingsLoaded; btn.textContent = "儲存得獎項目";
   }
 }
 
@@ -675,25 +725,77 @@ function periodQuery(){
   }
   return "year=eq." + v.year + "&term=eq." + v.term;
 }
+/* TESTABLE-BEGIN */
+/* 重送去重：成績只取每期每班每科最新一筆；得獎去除完全重複 */
+function dedupeSubmissions(rows){
+  const best = new Map();
+  (rows || []).forEach(row => {
+    const p = normalizePeriod(row);
+    const key = [p.year, p.term, row.grade, row.class_name, row.subject].join("|");
+    const cur = best.get(key);
+    if (!cur) { best.set(key, row); return; }
+    const tNew = String(row.created_at || ""), tCur = String(cur.created_at || "");
+    if (tNew > tCur || (tNew === tCur && Number(row.id || 0) > Number(cur.id || 0))) {
+      best.set(key, row);
+    }
+  });
+  const kept = Array.from(best.values());
+  return {rows: kept, skipped: (rows || []).length - kept.length};
+}
+function dedupeAwards(rows){
+  const seen = new Set();
+  const kept = [];
+  (rows || []).forEach(row => {
+    const p = normalizePeriod(row);
+    const key = [p.year, p.term, row.grade, row.class_name,
+                 String(row.seat_number == null ? "" : row.seat_number).trim(),
+                 row.award_item, row.student_name].join("|");
+    if (seen.has(key)) return;
+    seen.add(key);
+    kept.push(row);
+  });
+  return {rows: kept, skipped: (rows || []).length - kept.length};
+}
+function skippedNote(skipped){
+  return skipped > 0 ? "（已略過 " + skipped + " 筆舊的重複送出，只計算最新一筆）" : "";
+}
+/* TESTABLE-END */
+/* 分頁抓完所有資料，避免超過 API 單次回傳上限 */
+async function fetchAllRows(path){
+  const pageSize = 1000;
+  let offset = 0;
+  let all = [];
+  for (;;) {
+    const sep = path.includes("?") ? "&" : "?";
+    const page = await api(path + sep + "limit=" + pageSize + "&offset=" + offset, {}, true) || [];
+    all = all.concat(page);
+    if (page.length < pageSize) break;
+    offset += pageSize;
+  }
+  return all;
+}
 async function loadStats(){
   hideMsg("statMsg");
   const grade = $("statGrade").value;
   const subject = $("statSubject").value;
+  if (!subject) { showMsg("statMsg", "這個年級本期尚未開放登記科目，沒有統計可查看。", false); return; }
   const btn = $("statBtn");
   btn.disabled = true; btn.textContent = "讀取中…";
   try {
-    const rows = await api(
+    const allRows = await fetchAllRows(
       "/rest/v1/submissions?select=*&" + periodQuery() +
       "&grade=eq." + grade + "&subject=eq." + encodeURIComponent(subject) +
-      "&order=class_name.asc,created_at.asc", {}, true);
-    renderStats(rows || [], grade, subject);
+      "&order=class_name.asc,created_at.asc,id.asc");
+    const deduped = dedupeSubmissions(allRows);
+    renderStats(deduped.rows, grade, subject, deduped.skipped);
   } catch(e) {
-    showMsg("statMsg", "讀取失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
+    console.error("loadStats failed", e);
+    showMsg("statMsg", "讀取失敗，請確認登入狀態後再試一次。", false);
   } finally {
-    btn.disabled = false; btn.textContent = "查看統計";
+    btn.disabled = !settingsLoaded; btn.textContent = "查看統計";
   }
 }
-function renderStats(rows, grade, subject){
+function renderStats(rows, grade, subject, skipped){
   const box = $("statResult");
   if (!rows.length) {
     box.innerHTML = '<p class="hint" style="margin-top:16px">' + esc(viewPeriodText()) + "・" + esc(gradeLabel(grade)) + "・" + esc(subject) + " 尚無登記資料。</p>";
@@ -707,7 +809,7 @@ function renderStats(rows, grade, subject){
   const grand = RANGES.reduce((s, r) => s + totals[r], 0);
   const max = Math.max.apply(null, RANGES.map(r => totals[r]).concat([1]));
   let html = "<h3>" + esc(viewPeriodText()) + "・" + esc(gradeLabel(grade)) + "・" + esc(subject) +
-    "（共 " + rows.length + " 筆登記、" + grand + " 人）</h3>";
+    "（共 " + rows.length + " 筆登記、" + grand + " 人）" + esc(skippedNote(skipped || 0)) + "</h3>";
   html += '<div class="chart">' + RANGES.map(r =>
     '<div class="bar-row"><span class="blabel">' + r + '</span>' +
     '<div class="bar-track"><div class="bar-fill" style="width:' + Math.round(totals[r] / max * 100) + '%"></div></div>' +
@@ -731,17 +833,19 @@ async function loadFullList(){
   const btn = $("loadFullBtn");
   btn.disabled = true; btn.textContent = "讀取中…";
   try {
-    const rows = await api(
+    const allRows = await fetchAllRows(
       "/rest/v1/submissions?select=*&" + periodQuery() +
-      "&order=grade.asc,class_name.asc,created_at.asc", {}, true) || [];
-    renderFullList(rows);
+      "&order=grade.asc,class_name.asc,created_at.asc,id.asc");
+    const deduped = dedupeSubmissions(allRows);
+    renderFullList(deduped.rows, deduped.skipped);
   } catch(e) {
-    showMsg("fullMsg", "讀取失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
+    console.error("loadFullList failed", e);
+    showMsg("fullMsg", "讀取失敗，請確認登入狀態後再試一次。", false);
   } finally {
-    btn.disabled = false; btn.textContent = "載入全期資料";
+    btn.disabled = !settingsLoaded; btn.textContent = "載入全期資料";
   }
 }
-function renderFullList(rows){
+function renderFullList(rows, skipped){
   const box = $("fullList");
   if (!rows.length) {
     box.innerHTML = '<p class="hint">' + esc(viewPeriodText()) + " 尚無登記資料。</p>";
@@ -761,7 +865,11 @@ function renderFullList(rows){
     if (subjectOrder(a.subject) !== subjectOrder(b.subject)) {
       return subjectOrder(a.subject) - subjectOrder(b.subject);
     }
-    return String(a.created_at || "") < String(b.created_at || "") ? -1 : 1;
+    const ta = String(a.created_at || ""), tb = String(b.created_at || "");
+    if (ta !== tb) return ta < tb ? -1 : 1;
+    const ia = Number(a.id || 0), ib = Number(b.id || 0);
+    if (ia !== ib) return ia - ib;
+    return 0;
   });
   let html = '<div class="table-scroll"><table class="full-table"><tr>' +
     "<th>年級</th><th>班級</th><th>科目</th>" +
@@ -779,10 +887,12 @@ function renderFullList(rows){
   }).join("");
   html += "</table></div>";
   box.innerHTML = html;
-  showMsg("fullMsg", "已載入 " + viewPeriodText() + " 全期登記資料，共 " + sorted.length + " 筆。", true);
+  showMsg("fullMsg", "已載入 " + viewPeriodText() + " 全期登記資料，共 " + sorted.length + " 筆。" + skippedNote(skipped || 0), true);
 }
 function csvCell(v){
-  const s = String(v == null ? "" : v);
+  let s = String(v == null ? "" : v);
+  // 防 CSV 公式注入：以 = + - @ 或 tab/CR 開頭（含前置空白）先加單引號
+  if (/^\s*[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 function downloadCsv(filename, rows){
@@ -799,9 +909,10 @@ function downloadCsv(filename, rows){
 async function exportScores(){
   hideMsg("statMsg");
   try {
-    const rows = await api(
+    const dedupedScores = dedupeSubmissions(await fetchAllRows(
       "/rest/v1/submissions?select=*&" + periodQuery() +
-      "&order=grade.asc,class_name.asc,subject.asc,created_at.asc", {}, true);
+      "&order=grade.asc,class_name.asc,subject.asc,created_at.asc,id.asc"));
+    const rows = dedupedScores.rows;
     const out = [["期數","年級","班級","科目"].concat(RANGES).concat(["總人數","迷思","補救","登記時間"])];
     (rows || []).forEach(row => {
       const counts = RANGES.map(r => parseInt((row.ranges || {})[r], 10) || 0);
@@ -811,22 +922,24 @@ async function exportScores(){
                  row.created_at ? new Date(row.created_at).toLocaleString("zh-TW") : ""]));
     });
     downloadCsv("成績統計_" + viewPeriodText() + ".csv", out);
-    showMsg("statMsg", (rows && rows.length) ? ("已匯出 " + viewPeriodText() + " 成績資料，共 " + rows.length + " 筆。") : (viewPeriodText() + " 尚無成績資料，已匯出只有標題的 CSV。"), true);
+    showMsg("statMsg", (rows && rows.length) ? ("已匯出 " + viewPeriodText() + " 成績資料，共 " + rows.length + " 筆。" + skippedNote(dedupedScores.skipped)) : (viewPeriodText() + " 尚無成績資料，已匯出只有標題的 CSV。"), true);
   } catch(e) {
-    showMsg("statMsg", "匯出失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
+    console.error("exportScores failed", e);
+    showMsg("statMsg", "匯出失敗，請確認登入狀態後再試一次。", false);
   }
 }
 async function fetchAwards(){
-  return await api(
+  return await fetchAllRows(
     "/rest/v1/awards?select=*&" + periodQuery() +
-    "&order=grade.asc,class_name.asc,award_item.asc,created_at.asc", {}, true);
+    "&order=grade.asc,class_name.asc,award_item.asc,created_at.asc,id.asc");
 }
 async function loadAwardList(){
   hideMsg("awardListMsg");
   const btn = $("loadAwardsBtn");
   btn.disabled = true; btn.textContent = "讀取中…";
   try {
-    const rows = await fetchAwards() || [];
+    const dedupedAwards = dedupeAwards(await fetchAwards() || []);
+    const rows = dedupedAwards.rows;
     if (!rows.length) {
       $("awardList").innerHTML = '<p class="hint">' + esc(viewPeriodText()) + ' 尚無得獎名單資料。</p>';
     } else {
@@ -837,25 +950,30 @@ async function loadAwardList(){
           "</td><td>" + esc(r.student_name) + "</td></tr>").join("") +
         "</table></div>";
     }
-    showMsg("awardListMsg", "已載入 " + viewPeriodText() + " 得獎名單，共 " + rows.length + " 位。", true);
+    showMsg("awardListMsg", "已載入 " + viewPeriodText() + " 得獎名單，共 " + rows.length + " 位。" +
+      (dedupedAwards.skipped ? "（已去除 " + dedupedAwards.skipped + " 筆完全重複的名單）" : ""), true);
   } catch(e) {
-    showMsg("awardListMsg", "讀取失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
+    console.error("loadAwardList failed", e);
+    showMsg("awardListMsg", "讀取失敗，請確認登入狀態後再試一次。", false);
   } finally {
-    btn.disabled = false; btn.textContent = "載入得獎名單";
+    btn.disabled = !settingsLoaded; btn.textContent = "載入得獎名單";
   }
 }
 async function exportAwards(){
   hideMsg("awardListMsg");
   try {
-    const rows = await fetchAwards() || [];
+    const dedupedExport = dedupeAwards(await fetchAwards() || []);
+    const rows = dedupedExport.rows;
     const out = [["期數","年級","班級","座號","獎項","得獎學生","登記時間"]];
     rows.forEach(r => out.push([periodCode(r), gradeLabel(r.grade), r.class_name, r.seat_number || "",
       r.award_item, r.student_name,
       r.created_at ? new Date(r.created_at).toLocaleString("zh-TW") : ""]));
     downloadCsv("得獎名單_" + viewPeriodText() + ".csv", out);
-    showMsg("awardListMsg", rows.length ? ("已匯出 " + viewPeriodText() + " 得獎資料，共 " + rows.length + " 位。") : (viewPeriodText() + " 尚無得獎資料，已匯出只有標題的 CSV。"), true);
+    showMsg("awardListMsg", rows.length ? ("已匯出 " + viewPeriodText() + " 得獎資料，共 " + rows.length + " 位。" +
+      (dedupedExport.skipped ? "（已去除 " + dedupedExport.skipped + " 筆完全重複的名單）" : "")) : (viewPeriodText() + " 尚無得獎資料，已匯出只有標題的 CSV。"), true);
   } catch(e) {
-    showMsg("awardListMsg", "匯出失敗，請確認登入狀態後再試一次。（" + e.message + "）", false);
+    console.error("exportAwards failed", e);
+    showMsg("awardListMsg", "匯出失敗，請確認登入狀態後再試一次。", false);
   }
 }
 
@@ -869,6 +987,7 @@ function renderAll(){
 }
 $("loginBtn").addEventListener("click", login);
 $("loginPass").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
+$("loginUser").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
 $("logoutBtn").addEventListener("click", logout);
 $("saveSettingsBtn").addEventListener("click", saveSettings);
 $("saveAwardItemsBtn").addEventListener("click", saveAwardItems);
@@ -882,6 +1001,7 @@ $("loadAwardsBtn").addEventListener("click", loadAwardList);
 $("exportAwardBtn").addEventListener("click", exportAwards);
 
 renderAll();
+setSettingsControlsEnabled(false);
 if (adminToken) { enterAdmin(); ensureFreshToken().catch(() => {}); }
 loadSettings();
 </script>

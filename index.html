@@ -213,7 +213,7 @@
       <h3>補救策略</h3>
       <textarea id="sRemedy" placeholder="例如：利用圖像表徵重新教學，並安排小組練習…"></textarea>
       <div class="btn-row">
-        <button class="btn" id="sSubmit">送出登記 ♪</button>
+        <button class="btn" id="sSubmit" disabled>設定載入中…</button>
         <button class="btn ghost hidden" id="sAgain">再填一筆</button>
       </div>
       <div class="msg" id="sMsg"></div>
@@ -233,7 +233,7 @@
       <h3>各獎項得獎姓名</h3>
       <div id="awardForm"></div>
       <div class="btn-row">
-        <button class="btn mint" id="aSubmit">送出得獎名單 ★</button>
+        <button class="btn mint" id="aSubmit" disabled>設定載入中…</button>
         <button class="btn ghost hidden" id="aAgain">再填一班</button>
       </div>
       <div class="msg" id="aMsg"></div>
@@ -269,6 +269,8 @@ let settings = {
   award_items: {by_grade:{"1":DEFAULT_AWARDS.slice(),"2":DEFAULT_AWARDS.slice(),"3":DEFAULT_AWARDS.slice(),"4":DEFAULT_AWARDS.slice(),"5":DEFAULT_AWARDS.slice(),"6":DEFAULT_AWARDS.slice()}}
 };
 
+let settingsLoaded = false;
+let settingsError = false;
 const $ = id => document.getElementById(id);
 function esc(s){
   return String(s == null ? "" : s)
@@ -286,7 +288,7 @@ async function api(path, options, useAdmin){
   options = options || {};
   const headers = Object.assign({
     "apikey": ANON_KEY,
-    "Authorization": "Bearer " + (useAdmin && adminToken ? adminToken : ANON_KEY),
+    "Authorization": "Bearer " + ANON_KEY,
     "Content-Type": "application/json"
   }, options.headers || {});
   const res = await fetch(SUPABASE_URL + path, Object.assign({}, options, {headers}));
@@ -301,11 +303,35 @@ async function api(path, options, useAdmin){
 }
 
 /* ---------- 設定讀取 ---------- */
+function setSubmitEnabled(enabled){
+  const s = $("sSubmit"), a = $("aSubmit");
+  s.disabled = !enabled; a.disabled = !enabled;
+  s.textContent = enabled ? "送出登記 ♪" : (settingsError ? "設定讀取失敗，無法送出" : "設定載入中…");
+  a.textContent = enabled ? "送出得獎名單 ★" : (settingsError ? "設定讀取失敗，無法送出" : "設定載入中…");
+}
 async function loadSettings(){
   try {
     const rows = await api("/rest/v1/settings?select=key,value");
-    (rows || []).forEach(r => { if (r && r.key) settings[r.key] = r.value; });
-  } catch(e) { /* 讀不到就用預設值 */ }
+    let hasPeriod = false;
+    (rows || []).forEach(r => {
+      if (r && r.key) { settings[r.key] = r.value; if (r.key === "period") hasPeriod = true; }
+    });
+    if (!hasPeriod || !settings.period || !settings.period.year) {
+      throw new Error("settings period missing");
+    }
+    settingsLoaded = true;
+    settingsError = false;
+  } catch(e) {
+    console.error("loadSettings failed", e);
+    settingsLoaded = false;
+    settingsError = true;
+    $("periodBadge").textContent = "⚠ 設定讀取失敗";
+    const text = "系統設定讀取失敗，目前無法送出登記。請檢查網路後重新整理頁面；若持續發生，請聯絡管理員。";
+    showMsg("sMsg", text, false);
+    showMsg("aMsg", text, false);
+    setSubmitEnabled(false);
+    return;
+  }
   // 補齊可能缺漏的欄位
   const gc = settings.grade_config || {};
   gc.grades = (gc.grades && gc.grades.length) ? gc.grades : [1,2,3,4,5,6];
@@ -315,8 +341,8 @@ async function loadSettings(){
   const ai = settings.award_items || {};
   ai.by_grade = ai.by_grade || {};
   settings.award_items = ai;
-  if (!settings.period || !settings.period.year) settings.period = {year:114, term:1};
   renderAll();
+  setSubmitEnabled(true);
 }
 
 /* ---------- 期數編碼（六碼選項制） ----------
@@ -350,7 +376,7 @@ function periodText(){
   return periodCode(settings.period);
 }
 function classOptions(grade){
-  const count = parseInt((settings.grade_config.class_counts || {})[String(grade)], 10) || 4;
+  const count = Math.min(30, Math.max(1, parseInt((settings.grade_config.class_counts || {})[String(grade)], 10) || 4));
   const list = [];
   for (let i = 1; i <= count; i++) list.push(String(grade * 100 + i));
   return list;
@@ -387,19 +413,35 @@ function refreshScoreSelectors(){
   fillSelect($("sGrade"), grades, gradeLabel);
   const g = $("sGrade").value;
   fillSelect($("sClass"), classOptions(g), c => c + " 班");
-  const subjects = (settings.grade_config.subjects || {})[String(g)] || ALL_SUBJECTS;
-  fillSelect($("sSubject"), subjects);
+  const subjects = (settings.grade_config.subjects || {})[String(g)] || [];
+  if (subjects.length) {
+    fillSelect($("sSubject"), subjects);
+  } else {
+    $("sSubject").innerHTML = '<option value="">本年級尚未開放科目</option>';
+  }
 }
 async function submitScore(){
   hideMsg("sMsg");
+  if (!settingsLoaded) {
+    showMsg("sMsg", settingsError ? "系統設定讀取失敗，目前無法送出。請重新整理頁面再試。" : "設定還在載入中，請稍候再送出。", false);
+    return;
+  }
+  if (!$("sSubject").value) { showMsg("sMsg", "這個年級本期尚未開放登記科目，請聯絡管理員確認設定。", false); return; }
   const ranges = {};
   let total = 0;
+  let invalid = "";
   document.querySelectorAll("#rangeInputs input").forEach(inp => {
-    const n = parseInt(inp.value, 10) || 0;
+    const raw = String(inp.value == null ? "" : inp.value).trim();
+    if (raw === "") { ranges[inp.dataset.range] = 0; return; }
+    if (!/^\d+$/.test(raw)) { invalid = inp.dataset.range; return; }
+    const n = parseInt(raw, 10);
+    if (n > 100) { invalid = inp.dataset.range; return; }
     ranges[inp.dataset.range] = n;
     total += n;
   });
+  if (invalid) { showMsg("sMsg", "「" + invalid + " 分」級距的人數不正確：請填 0 到 100 的整數，不可為負數或小數。", false); return; }
   if (total <= 0) { showMsg("sMsg", "還沒有填入任何級距人數喔，請先填寫再送出。", false); return; }
+  if (total > 100) { showMsg("sMsg", "總人數 " + total + " 人超過上限 100 人，請確認各級距人數是否填錯。", false); return; }
   const payload = {
     year: normalizePeriod(settings.period).year,
     term: normalizePeriod(settings.period).term,
@@ -418,12 +460,16 @@ async function submitScore(){
       headers: {"Prefer": "return=minimal"},
       body: JSON.stringify(payload)
     });
-    showMsg("sMsg", "登記成功！謝謝老師的填報 ♪（" + payload.class_name + " 班・" + payload.subject + "・共 " + total + " 人）", true);
+    showMsg("sMsg", "登記成功！謝謝老師的填報 ♪（" + payload.class_name + " 班・" + payload.subject + "・共 " + total + " 人）表單已清空，如需登記下一筆請重新填寫。", true);
+    document.querySelectorAll("#rangeInputs input").forEach(i => i.value = "");
+    $("sMisconception").value = ""; $("sRemedy").value = "";
+    updateRangeTotal();
     $("sAgain").classList.remove("hidden");
   } catch(e) {
-    showMsg("sMsg", "送出失敗，請檢查網路後再試一次。（" + e.message + "）", false);
+    console.error("submitScore failed", e);
+    showMsg("sMsg", "送出失敗，請檢查網路後再試一次。若持續失敗，請聯絡管理員。", false);
   } finally {
-    btn.disabled = false; btn.textContent = "送出登記 ♪";
+    setSubmitEnabled(settingsLoaded);
   }
 }
 
@@ -479,6 +525,10 @@ function bindDelButtons(){
 }
 async function submitAwards(){
   hideMsg("aMsg");
+  if (!settingsLoaded) {
+    showMsg("aMsg", settingsError ? "系統設定讀取失敗，目前無法送出。請重新整理頁面再試。" : "設定還在載入中，請稍候再送出。", false);
+    return;
+  }
   const rows = [];
   document.querySelectorAll("#awardForm .award-block").forEach(block => {
     const item = block.dataset.award;
@@ -505,12 +555,14 @@ async function submitAwards(){
       headers: {"Prefer": "return=minimal"},
       body: JSON.stringify(rows)
     });
-    showMsg("aMsg", "得獎名單送出成功！共登記 " + rows.length + " 位得獎學生 ★", true);
+    showMsg("aMsg", "得獎名單送出成功！共登記 " + rows.length + " 位得獎學生 ★ 表單已清空，如需填報下一班請重新填寫。", true);
+    buildAwardForm();
     $("aAgain").classList.remove("hidden");
   } catch(e) {
-    showMsg("aMsg", "送出失敗，請檢查網路後再試一次。（" + e.message + "）", false);
+    console.error("submitAwards failed", e);
+    showMsg("aMsg", "送出失敗，請檢查網路後再試一次。若持續失敗，請聯絡管理員。", false);
   } finally {
-    btn.disabled = false; btn.textContent = "送出得獎名單 ★";
+    setSubmitEnabled(settingsLoaded);
   }
 }
 
