@@ -294,6 +294,9 @@ let settings = {
   award_items: {by_grade:{"1":DEFAULT_AWARDS.slice(),"2":DEFAULT_AWARDS.slice(),"3":DEFAULT_AWARDS.slice(),"4":DEFAULT_AWARDS.slice(),"5":DEFAULT_AWARDS.slice(),"6":DEFAULT_AWARDS.slice()}}
 };
 let adminToken = sessionStorage.getItem("adminToken") || "";
+let adminRefreshToken = sessionStorage.getItem("adminRefreshToken") || "";
+let adminExpiresAt = parseInt(sessionStorage.getItem("adminExpiresAt") || "0", 10) || 0;
+let refreshPromise = null;
 
 const $ = id => document.getElementById(id);
 function esc(s){
@@ -308,8 +311,73 @@ function showMsg(id, text, ok){
 }
 function hideMsg(id){ const el=$(id); el.className="msg"; el.textContent=""; }
 
-async function api(path, options, useAdmin){
-  options = options || {};
+function storeAuth(data){
+  adminToken = data.access_token || "";
+  adminRefreshToken = data.refresh_token || adminRefreshToken;
+  adminExpiresAt = data.expires_at
+    ? parseInt(data.expires_at, 10)
+    : Math.floor(Date.now() / 1000) + (parseInt(data.expires_in, 10) || 3600);
+  sessionStorage.setItem("adminToken", adminToken);
+  sessionStorage.setItem("adminRefreshToken", adminRefreshToken);
+  sessionStorage.setItem("adminExpiresAt", String(adminExpiresAt));
+}
+function clearAuth(){
+  adminToken = "";
+  adminRefreshToken = "";
+  adminExpiresAt = 0;
+  sessionStorage.removeItem("adminToken");
+  sessionStorage.removeItem("adminRefreshToken");
+  sessionStorage.removeItem("adminExpiresAt");
+}
+function expireSession(){
+  clearAuth();
+  $("adminPanel").classList.add("hidden");
+  $("loginCard").classList.remove("hidden");
+  showMsg("loginMsg", "登入已過期，請重新登入。", false);
+}
+function tokenExpiry(){
+  if (adminExpiresAt) return adminExpiresAt;
+  // 舊版登入沒有存 expires_at 時，從 JWT 本身讀 exp
+  try {
+    const payload = adminToken.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const json = JSON.parse(atob(payload + "=".repeat((4 - payload.length % 4) % 4)));
+    return parseInt(json.exp, 10) || 0;
+  } catch(e) { return 0; }
+}
+async function refreshSession(){
+  if (!adminRefreshToken) { expireSession(); throw new Error("登入已過期，請重新登入。"); }
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const res = await fetch(SUPABASE_URL + "/auth/v1/token?grant_type=refresh_token", {
+        method: "POST",
+        headers: {"apikey": ANON_KEY, "Content-Type": "application/json"},
+        body: JSON.stringify({refresh_token: adminRefreshToken})
+      });
+      const text = await res.text();
+      let data = null;
+      if (text) { try { data = JSON.parse(text); } catch(e) { data = null; } }
+      if (!res.ok || !data || !data.access_token) throw new Error("refresh failed");
+      storeAuth(data);
+    })();
+  }
+  try {
+    await refreshPromise;
+  } catch(e) {
+    expireSession();
+    throw new Error("登入已過期，請重新登入。");
+  } finally {
+    refreshPromise = null;
+  }
+}
+async function ensureFreshToken(){
+  if (!adminToken) return;
+  const exp = tokenExpiry();
+  if (exp && Date.now() / 1000 > exp - 60) await refreshSession();
+}
+function isAuthError(status, detail){
+  return status === 401 || /jwt|token.*expired|invalid.*token/i.test(String(detail || ""));
+}
+async function rawApi(path, options, useAdmin){
   const headers = Object.assign({
     "apikey": ANON_KEY,
     "Authorization": "Bearer " + (useAdmin && adminToken ? adminToken : ANON_KEY),
@@ -319,11 +387,24 @@ async function api(path, options, useAdmin){
   const text = await res.text();
   let data = null;
   if (text) { try { data = JSON.parse(text); } catch(e) { data = text; } }
-  if (!res.ok) {
-    const detail = (data && (data.message || data.msg || data.error_description || data.error)) || ("HTTP " + res.status);
-    throw new Error(detail);
+  const detail = (data && (data.message || data.msg || data.error_description || data.error)) || ("HTTP " + res.status);
+  return {ok: res.ok, status: res.status, data: data, detail: detail};
+}
+async function api(path, options, useAdmin){
+  options = options || {};
+  if (useAdmin) await ensureFreshToken();
+  let result = await rawApi(path, options, useAdmin);
+  if (useAdmin && !result.ok && isAuthError(result.status, result.detail)) {
+    // token 可能已過期：換新後自動重試一次
+    await refreshSession();
+    result = await rawApi(path, options, useAdmin);
+    if (!result.ok && isAuthError(result.status, result.detail)) {
+      expireSession();
+      throw new Error("登入已過期，請重新登入。");
+    }
   }
-  return data;
+  if (!result.ok) throw new Error(result.detail);
+  return result.data;
 }
 
 /* ---------- 設定讀取 ---------- */
@@ -459,8 +540,7 @@ async function login(){
       body: JSON.stringify({email: email, password: pass})
     });
     if (!data || !data.access_token) throw new Error("登入失敗");
-    adminToken = data.access_token;
-    sessionStorage.setItem("adminToken", adminToken);
+    storeAuth(data);
     $("loginPass").value = "";
     enterAdmin();
   } catch(e) {
@@ -470,8 +550,7 @@ async function login(){
   }
 }
 function logout(){
-  adminToken = "";
-  sessionStorage.removeItem("adminToken");
+  clearAuth();
   $("adminPanel").classList.add("hidden");
   $("loginCard").classList.remove("hidden");
 }
@@ -732,7 +811,7 @@ $("loadAwardsBtn").addEventListener("click", loadAwardList);
 $("exportAwardBtn").addEventListener("click", exportAwards);
 
 renderAll();
-if (adminToken) enterAdmin();
+if (adminToken) { enterAdmin(); ensureFreshToken().catch(() => {}); }
 loadSettings();
 </script>
 </body>
