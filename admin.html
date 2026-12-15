@@ -682,9 +682,10 @@ async function loadAwardList(){
       $("awardList").innerHTML = '<p class="hint">' + esc(viewPeriodText()) + ' 尚無得獎名單資料。</p>';
     } else {
       $("awardList").innerHTML = '<div class="table-scroll"><table>' +
-        "<tr><th>年級</th><th>班級</th><th>獎項</th><th>得獎學生</th></tr>" +
+        "<tr><th>年級</th><th>班級</th><th>座號</th><th>獎項</th><th>得獎學生</th></tr>" +
         rows.map(r => "<tr><td>" + esc(gradeLabel(r.grade)) + "</td><td>" + esc(r.class_name) +
-          " 班</td><td>" + esc(r.award_item) + "</td><td>" + esc(r.student_name) + "</td></tr>").join("") +
+          " 班</td><td>" + esc(r.seat_number || "") + "</td><td>" + esc(r.award_item) +
+          "</td><td>" + esc(r.student_name) + "</td></tr>").join("") +
         "</table></div>";
     }
     showMsg("awardListMsg", "已載入 " + viewPeriodText() + " 得獎名單，共 " + rows.length + " 位。", true);
@@ -698,9 +699,10 @@ async function exportAwards(){
   hideMsg("awardListMsg");
   try {
     const rows = await fetchAwards() || [];
-    const out = [["期數","年級","班級","獎項","得獎學生","登記時間"]];
-    rows.forEach(r => out.push([periodCode(r), gradeLabel(r.grade), r.class_name, r.award_item,
-      r.student_name, r.created_at ? new Date(r.created_at).toLocaleString("zh-TW") : ""]));
+    const out = [["期數","年級","班級","座號","獎項","得獎學生","登記時間"]];
+    rows.forEach(r => out.push([periodCode(r), gradeLabel(r.grade), r.class_name, r.seat_number || "",
+      r.award_item, r.student_name,
+      r.created_at ? new Date(r.created_at).toLocaleString("zh-TW") : ""]));
     downloadCsv("得獎名單_" + viewPeriodText() + ".csv", out);
     showMsg("awardListMsg", rows.length ? ("已匯出 " + viewPeriodText() + " 得獎資料，共 " + rows.length + " 位。") : (viewPeriodText() + " 尚無得獎資料，已匯出只有標題的 CSV。"), true);
   } catch(e) {

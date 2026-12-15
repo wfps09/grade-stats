@@ -133,7 +133,8 @@
   .award-block h4{margin:0 0 10px;font-size:17px;font-weight:900}
   .award-block h4::before{content:"★ ";color:#e9bc3f}
   .name-row{display:flex;gap:10px;margin-bottom:9px}
-  .name-row input{flex:1}
+  .name-row input{flex:1;min-width:0}
+  .name-row .seat-input{flex:0 0 92px;text-align:center}
   .name-row button{
     cursor:pointer;font:inherit;font-weight:900;border:2px solid var(--ink);
     background:var(--pink-soft);border-radius:12px;padding:0 14px;
@@ -224,7 +225,7 @@
     <div class="card yellow">
       <span class="sticker yellow">AWARDS</span>
       <h2>填報得獎人選</h2>
-      <p class="hint">先選年級和班級，再填入各獎項的得獎學生姓名。同一個獎項有多人時，可以按「＋ 再加一位」。</p>
+      <p class="hint">先選年級和班級，再填入各獎項得獎學生的座號與姓名。同一個獎項有多人時，可以按「＋ 再加一位」。</p>
       <div class="grid">
         <div><label class="f" for="aGrade">年級</label><select id="aGrade"></select></div>
         <div><label class="f" for="aClass">班級</label><select id="aClass"></select></div>
@@ -444,7 +445,8 @@ function buildAwardForm(){
     '<div class="award-block" data-award="' + esc(item) + '">' +
       "<h4>" + esc(item) + "</h4>" +
       '<div class="names">' +
-        '<div class="name-row"><input type="text" placeholder="得獎學生姓名">' +
+        '<div class="name-row"><input type="text" class="seat-input" inputmode="numeric" placeholder="座號">' +
+        '<input type="text" class="name-input" placeholder="得獎學生姓名">' +
         '<button type="button" class="del-name" title="移除這一列">✕</button></div>' +
       "</div>" +
       '<button type="button" class="add-name">＋ 再加一位</button>' +
@@ -455,10 +457,12 @@ function buildAwardForm(){
       const names = btn.parentElement.querySelector(".names");
       const row = document.createElement("div");
       row.className = "name-row";
-      row.innerHTML = '<input type="text" placeholder="得獎學生姓名"><button type="button" class="del-name" title="移除這一列">✕</button>';
+      row.innerHTML = '<input type="text" class="seat-input" inputmode="numeric" placeholder="座號">' +
+        '<input type="text" class="name-input" placeholder="得獎學生姓名">' +
+        '<button type="button" class="del-name" title="移除這一列">✕</button>';
       names.appendChild(row);
       bindDelButtons();
-      row.querySelector("input").focus();
+      row.querySelector(".name-input").focus();
     });
   });
   bindDelButtons();
@@ -469,7 +473,7 @@ function bindDelButtons(){
       const row = btn.parentElement;
       const names = row.parentElement;
       if (names.children.length > 1) row.remove();
-      else row.querySelector("input").value = "";
+      else row.querySelectorAll("input").forEach(inp => inp.value = "");
     };
   });
 }
@@ -478,13 +482,15 @@ async function submitAwards(){
   const rows = [];
   document.querySelectorAll("#awardForm .award-block").forEach(block => {
     const item = block.dataset.award;
-    block.querySelectorAll("input").forEach(inp => {
-      const name = inp.value.trim();
+    block.querySelectorAll(".name-row").forEach(row => {
+      const name = row.querySelector(".name-input").value.trim();
+      const seat = row.querySelector(".seat-input").value.trim();
       if (name) rows.push({
         year: normalizePeriod(settings.period).year,
         term: normalizePeriod(settings.period).term,
         grade: parseInt($("aGrade").value, 10),
         class_name: $("aClass").value,
+        seat_number: seat,
         award_item: item,
         student_name: name
       });
